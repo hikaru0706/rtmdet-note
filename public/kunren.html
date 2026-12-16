@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>学習の工夫：キャッシュつき Mosaic・2 段階の学習・AdamW と flat-cosine｜RTMDet を読む</title>
+<meta name="description" content="RTMDet の学習の工夫を論文の表 7〜9 と mmdetection の設定で読む。キャッシュつき Mosaic と MixUp で増強を 3.6 倍速くする仕組み、強い増強のあとの 20 エポックを LSJ に替える 2 段階の学習、AdamW・flat-cosine・ノルムとバイアスに減衰をかけない理由、EMA。どれも推論の速さを変えない。">
+<link rel="canonical" href="https://rtmdet-note.web.app/kunren">
+<meta property="og:title" content="学習の工夫：キャッシュつき Mosaic・2 段階の学習・AdamW と flat-cosine｜RTMDet を読む">
+<meta property="og:description" content="RTMDet の学習の工夫を論文の表 7〜9 と mmdetection の設定で読む。キャッシュつき Mosaic と MixUp で増強を 3.6 倍速くする仕組み、強い増強のあとの 20 エポックを LSJ に替える 2 段階の学習、AdamW・flat-cosine・ノルムとバイアスに減衰をかけない理由、EMA。どれも推論の速さを変えない。">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://rtmdet-note.web.app/kunren">
+<meta property="og:image" content="https://rtmdet-note.web.app/og.png">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=BIZ+UDPGothic:wght@400;700&family=BIZ+UDPMincho:wght@400;700&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.19.0/katex.min.css">
+<script defer src="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.19.0/katex.min.js"></script>
+<script defer src="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.19.0/contrib/auto-render.min.js" onload="renderMathInElement(document.body,{delimiters:[{left:'$$',right:'$$',display:true},{left:'\\(',right:'\\)',display:false}],throwOnError:false,macros:{'\\R':'\\mathbb{R}','\\relu':'\\operatorname{ReLU}','\\IoU':'\\mathrm{IoU}','\\CE':'\\operatorname{CE}'}})"></script>
+<link rel="stylesheet" href="/style.css">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="google-site-verification" content="Vni--_pF_s9ADA-xtSbt_DIjOcew5CdUhflgkWiizew">
+<meta property="og:site_name" content="RTMDet を読む">
+<meta property="og:locale" content="ja_JP">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "WebPage", "name": "学習の工夫：キャッシュつき Mosaic・2 段階の学習・AdamW と flat-cosine｜RTMDet を読む", "url": "https://rtmdet-note.web.app/kunren", "inLanguage": "ja", "isPartOf": {"@type": "WebSite", "name": "RTMDet を読む", "url": "https://rtmdet-note.web.app/"}, "description": "RTMDet の学習の工夫を論文の表 7〜9 と mmdetection の設定で読む。キャッシュつき Mosaic と MixUp で増強を 3.6 倍速くする仕組み、強い増強のあとの 20 エポックを LSJ に替える 2 段階の学習、AdamW・flat-cosine・ノルムとバイアスに減衰をかけない理由、EMA。どれも推論の速さを変えない。"}</script>
+</head>
+<body>
+<header class="site"><div class="wrap"><a class="logo" href="/">RTMDet を読む<span>実時間の検出とインスタンス分割を、式と実装と実測で</span></a><nav><a href="/">トップ</a><a href="/kouzou">構造</a><a href="/wariate">割り当て</a><a href="/doteki">動的畳み込み</a><a href="/jikken">実験</a><a href="/kunren" aria-current="page">学習</a><a href="/suiron">推論</a><a href="/bunken">文献</a></nav></div></header>
+<main class="wrap">
+<div class="hero">
+  <p class="eyebrow">§3.5 ・ 表 1・7・8・9</p>
+  <h1>学習の工夫</h1>
+  <p class="lead">RTMDet の精度のかなりの部分は、構造ではなく学習のやり方から来ています。表 9 で YOLOX-s から RTMDet-s までの 4.3 の上積みを分けると、構造が 1.2、割り当てと損失が 1.1、残りの 2.0 が最適化・増強・事前学習です。どれも学習のときだけの工夫なので、推論の速さには影響しません。</p>
+</div>
+
+<nav class="toc"><strong>目次</strong><ol>
+  <li><a href="#recipe">学習の設定（表 1）</a></li>
+  <li><a href="#cache">キャッシュつき Mosaic と MixUp</a></li>
+  <li><a href="#twostage">2 段階の学習</a></li>
+  <li><a href="#opt">AdamW と flat-cosine</a></li>
+  <li><a href="#ema">EMA</a></li>
+  <li><a href="#steps">積み上げ（表 9）</a></li>
+</ol></nav>
+
+<article>
+<section id="recipe">
+  <h2><span class="no">01</span>学習の設定（表 1）</h2>
+  <p class="src">論文 表 1、mmdetection の <code>rtmdet_l_8xb32-300e_coco.py</code></p>
+  <div class="tablewrap"><table>
+    <tbody>
+    <tr><th>最適化</th><td>AdamW、学習率 0.004、重み減衰 0.05（ノルムの層とバイアスは 0）</td></tr>
+    <tr><th>バッチ</th><td>256（8 GPU × 32）</td></tr>
+    <tr><th>学習率の予定</th><td>最初の 1000 回で線形に上げる → 150 エポックまで一定 → 300 エポックまで余弦で 0.05 倍へ（flat-cosine）</td></tr>
+    <tr><th>長さ</th><td>300 エポック</td></tr>
+    <tr><th>EMA</th><td>0.9998（設定では <code>momentum=0.0002</code>）</td></tr>
+    <tr><th>増強</th><td>1〜280 エポック：キャッシュつき Mosaic ＋ MixUp。281〜300 エポック：LSJ（大きく拡大縮小して切り抜く）だけ</td></tr>
+    <tr><th>入力</th><td>640×640</td></tr>
+    </tbody>
+  </table></div>
+  <p>増強の強さはモデルの大きさで変えています。小さいモデル（tiny・s）は Mosaic の後の拡大縮小の範囲を 0.5〜2.0 倍と狭くし、大きいモデルは 0.1〜2.0 倍です。YOLOX にならった設定です（論文 4.4 節。理由は書かれていませんが、容量の小さいモデルには強すぎる増強が負担になる、というのが一般的な説明です。表 7(a) でも、強い増強で l は大きく伸び、s は伸びません）。回転やせん断のような箱がずれる増強は使いません。</p>
+</section>
+
+<section id="cache">
+  <h2><span class="q">問</span>キャッシュつき Mosaic・MixUp とは何か。なぜ要るのか</h2>
+  <p class="src">論文 3.5 節・表 7(b)、mmdetection <code>CachedMosaic</code>・<code>CachedMixUp</code></p>
+  <p>Mosaic は 4 枚の画像を 2×2 に並べて 1 枚にし、MixUp は 2 枚を半透明で重ねます。1 枚の学習画像を作るのに、ふつうの Mosaic は 4 枚、MixUp を足すと<b>合わせて 8 枚</b>の画像をディスクから読んでデコードしなければなりません（論文は YOLOX の 5 枚から 8 枚に増やしたと書いています）。強い増強は、読み込みと前処理が学習の律速になりやすいのです。</p>
+  <p>キャッシュつきの版は、読み込んだ画像を小さな待ち行列（キャッシュ）にためておき、2 枚目以降は<b>キャッシュから選ぶ</b>ことで、1 回あたりの新しい読み込みを 1 枚にします。</p>
+  <div class="tablewrap"><table>
+    <caption>表 7(b)：100 枚の学習画像を作る時間</caption>
+    <thead><tr><th></th><th class="num">ふつう</th><th class="num">キャッシュつき</th></tr></thead>
+    <tr><td>Mosaic</td><td class="num">87.1 ms</td><td class="num">24.0 ms</td></tr>
+    <tr><td>MixUp</td><td class="num">19.3 ms</td><td class="num">12.4 ms</td></tr>
+  </table></div>
+  <p>Mosaic が約 3.6 倍、MixUp が約 1.5 倍速くなります。気になるのは、同じ画像を何度も使うので増強の多様さが減らないか、ですが、キャッシュが十分に大きければ精度は元の Mosaic・MixUp と同じでした（表 7(a)）。キャッシュの大きさと、古い画像を捨てる順は設定で変えられます。</p>
+  <div class="tablewrap"><table>
+    <thead><tr><th>設定</th><th class="num">Mosaic のキャッシュ</th><th>捨て方</th><th class="num">MixUp のキャッシュ</th><th>捨て方</th></tr></thead>
+    <tr><td>s 以上（既定）</td><td class="num">40</td><td>ランダム</td><td class="num">20</td><td>ランダム</td></tr>
+    <tr><td>tiny</td><td class="num">20</td><td>古い順</td><td class="num">10</td><td>古い順。さらに MixUp は半分の確率だけ</td></tr>
+  </table></div>
+  <p>tiny のキャッシュが小さく、古い順に捨てるのは、論文が見つけた効果を使うためです。キャッシュを 10 枚くらいに減らして古い順に捨てると、<b>同じ画像が、違う増強をかけられて同じバッチに何度も入る</b>ことになり、repeated augmentation（同じ画像を違う増強で複数回使う手法）に近い効果で、tiny と s が 0.5 くらい良くなる、と書いています（表 7(a) の「キャッシュ小」の行）。</p>
+</section>
+
+<section id="twostage">
+  <h2><span class="q">問</span>なぜ最後の 20 エポックで増強を替えるのか</h2>
+  <p class="src">論文 3.5 節・表 7(a)(c)</p>
+  <p>Mosaic と MixUp で作った画像は、実際の写真とは見た目の分布が違います（4 枚がつぎはぎになっている、物体が半透明に重なっている）。強い増強のまま学習を終えると、モデルはこの<b>現実にはない分布に合わせた</b>状態で終わります。YOLOX は最後の 15 エポックで増強を切っていましたが、それでは今度は増強が弱すぎて過学習しやすくなります。RTMDet は、最後の 20 エポックを<b>LSJ（Large Scale Jitter：0.1〜2.0 倍などに大きく拡大縮小して 640×640 に切り抜く）</b>に替えます。1 枚の写真だけを使うので現実の分布に近く、それでいて大きさの変化は強く残ります。</p>
+  <div class="tablewrap"><table>
+    <caption>表 7(a)：増強の組み合わせ（COCO val、AP）</caption>
+    <thead><tr><th>1 段目（280 エポック）</th><th>2 段目（20 エポック）</th><th class="num">RTMDet-s</th><th class="num">RTMDet-l</th></tr></thead>
+    <tr><td>LSJ</td><td>LSJ</td><td class="num">42.3</td><td class="num">46.7</td></tr>
+    <tr><td>Mosaic＋MixUp</td><td>Mosaic＋MixUp</td><td class="num">41.9</td><td class="num">49.8</td></tr>
+    <tr><td>キャッシュつき Mosaic＋MixUp</td><td>同じ</td><td class="num">41.9</td><td class="num">49.8</td></tr>
+    <tr><td>キャッシュつき Mosaic＋MixUp</td><td>LSJ</td><td class="num">43.9</td><td class="num"><b>51.3</b></td></tr>
+    <tr><td>キャッシュ小（古い順）の Mosaic＋MixUp</td><td>LSJ</td><td class="num"><b>44.2</b></td><td class="num">51.1</td></tr>
+  </table></div>
+  <p>ここから読めること：</p>
+  <ul class="kp">
+    <li>大きいモデル（l）は強い増強で大きく伸びる（46.7 → 49.8）が、小さいモデル（s）では逆に少し下がる（42.3 → 41.9）。</li>
+    <li>2 段目を LSJ に替えると、s は +2.0、l は +1.5。論文は、Mosaic と MixUp は LSJ より強い増強だが学習にノイズも入れるので、2 段目では捨てるべきだ、と解釈している。</li>
+    <li>キャッシュつきにしても精度は変わらない。キャッシュを小さくすると s は +0.3、l は −0.2 で、小さいモデルにだけ効く。</li>
+  </ul>
+  <div class="tablewrap"><table>
+    <caption>表 7(c)：2 段目の増強（AP）</caption>
+    <thead><tr><th></th><th class="num">s</th><th class="num">l</th></tr></thead>
+    <tr><td>YOLOX の増強（回転・せん断あり、最後の 15 エポックで切る）</td><td class="num">42.9</td><td class="num">50.6</td></tr>
+    <tr class="me"><td>RTMDet の増強</td><td class="num">44.2</td><td class="num">51.3</td></tr>
+  </table></div>
+  <p>実装では <code>PipelineSwitchHook</code> が 280 エポックで増強の流れを入れ替えます。検証も 280 エポックからは毎エポックに増やします。</p>
+  <aside class="side"><b>注</b>自分のデータで学習し直すとき、エポック数を短くしたら、入れ替えのエポック（<code>switch_epoch</code>）も合わせて変えないと、2 段目が来ないまま終わります。</aside>
+</section>
+
+<section id="opt">
+  <h2><span class="q">問</span>なぜ SGD ではなく AdamW で、学習率は flat-cosine なのか</h2>
+  <p class="src">論文 3.5 節・表 8</p>
+  <p>検出器は長く SGD で学習されてきましたが、論文は、強い増強のもとでは SGD の収束が不安定だったと報告し、AdamW（重み減衰 0.05）と余弦の学習率を出発点にしています。3.5 節では「学習をさらに安定させるため、畳み込みの検出器ではあまり使われないが、Vision Transformer では標準の AdamW を使う」と書いています。Adam 系はパラメータごとに歩幅を調整するので、勾配の大きさが揃わない状況に強い、というのが一般的な説明です。</p>
+  <div class="tablewrap"><table>
+    <caption>表 8：最適化（RTMDet-s、AP）</caption>
+    <thead><tr><th>設定</th><th class="num">AP</th></tr></thead>
+    <tr><td>SGD＋余弦</td><td class="num">不安定</td></tr>
+    <tr><td>AdamW＋余弦</td><td class="num">43.0</td></tr>
+    <tr><td>AdamW＋flat-cosine</td><td class="num">43.3</td></tr>
+    <tr><td>＋ノルムの層とバイアスに重み減衰をかけない</td><td class="num">44.2</td></tr>
+    <tr class="me"><td>＋RSB で事前学習した backbone</td><td class="num">44.5</td></tr>
+  </table></div>
+  <ul class="kp">
+    <li><b>flat-cosine</b>：前半の 150 エポックは学習率を一定に保ち、後半だけ余弦で下げる。ふつうの余弦は最初から学習率が下がり始めるので、学習の前半〜中盤で学習率が早く小さくなりすぎ、過学習しやすい、というのが論文の理由です。+0.3。</li>
+    <li><b>ノルムの層（BN）とバイアスに重み減衰をかけない</b>：重み減衰は「重みを小さく保つ」正則化ですが、BN のスケール γ やバイアスを 0 に引っぱっても汎化の役には立たず、層の出力の大きさを無理に縮めるだけです（論文が引いている Bag of Tricks の「no bias decay」と同じ）。+0.9 と、表 8 で一番大きく効いています。</li>
+    <li><b>RSB の事前学習</b>：backbone を ImageNet で、ResNet strikes back（Wightman ほか 2021）の学習の仕方で事前学習しておく。+0.3。表 8 の工夫を合わせると +1.5。</li>
+  </ul>
+  <p>実装では <code>paramwise_cfg=dict(norm_decay_mult=0, bias_decay_mult=0)</code> の 1 行です。</p>
+</section>
+
+<section id="ema">
+  <h2><span class="no">05</span>EMA</h2>
+  <p class="src">論文 表 1、mmdetection <code>ExpMomentumEMA</code></p>
+  <p>学習中の重み \(\theta_t\) とは別に、指数移動平均 \(\bar\theta_t\) を持ち、評価と推論にはこちらを使います。</p>
+  <div class="eq"><div class="eqrow">$$\bar\theta_t = \lambda\,\bar\theta_{t-1} + (1-\lambda)\,\theta_t,$$ $$\lambda = 0.9998$$</div></div>
+  <p>\(1/(1-\lambda) = 5000\) 回分くらいの重みの平均なので、バッチごとの揺れが均されます。mmdetection の <code>ExpMomentumEMA</code> は、学習の最初は \(\lambda\) を小さめにして（平均が初期値に引きずられないように）、だんだん 0.9998 に近づけます。BN の平均と分散（バッファ）も同じように平均します（<code>update_buffers=True</code>）。配られている学習済みの重みのファイルには、EMA の重みが入っています。</p>
+</section>
+
+<section id="steps">
+  <h2><span class="no">06</span>積み上げ（表 9）</h2>
+  <p class="src">論文 表 9（RTMDet-s、COCO val、AP）</p>
+  <div class="tablewrap"><table>
+    <thead><tr><th>足したもの</th><th class="num">AP</th><th class="num">差</th></tr></thead>
+    <tr><td>YOLOX-s（出発点）</td><td class="num">40.2</td><td></td></tr>
+    <tr><td>＋AdamW と flat-cosine</td><td class="num">40.6</td><td class="num">+0.4</td></tr>
+    <tr><td>＋新しい構造（大きなカーネルの depthwise の基本ブロック）</td><td class="num">41.8</td><td class="num">+1.2</td></tr>
+    <tr><td>＋段で共有して BN だけ分けた頭（パラメータ 10.07M → 8.89M）</td><td class="num">41.8</td><td class="num">±0</td></tr>
+    <tr><td>＋ラベル割り当てと損失</td><td class="num">42.9</td><td class="num">+1.1</td></tr>
+    <tr><td>＋新しい増強（キャッシュつき＋2 段階）</td><td class="num">44.2</td><td class="num">+1.3</td></tr>
+    <tr class="me"><td>＋RSB で事前学習した backbone</td><td class="num">44.5</td><td class="num">+0.3</td></tr>
+  </table></div>
+  <p>全部で +4.3 のうち、構造は +1.2（頭の共有はパラメータを減らすためで精度は変わらない）、割り当てと損失が +1.1、最適化・増強・事前学習が合わせて +2.0。速度（1.20 → 1.22 ms）はほとんど変わっていません。RTMDet の「速くて精度が高い」のうち、精度の側の半分近くは<b>学習の工夫の積み重ね</b>から来ています。自分のデータで学習し直すときも、ここを省くと論文の数字は出ません。</p>
+</section>
+</article>
+
+<nav class="pager"><a href="/jikken"><small>← 前へ</small>学習済みの重みで試す</a><a class="next" href="/suiron"><small>次へ →</small>推論と実装</a></nav>
+</main>
+<footer><div class="wrap">RTMDet を読む ・ 論文は Lyu ほか「RTMDet: An Empirical Study of Designing Real-Time Object Detectors」（<a href="https://arxiv.org/abs/2212.07784">arXiv:2212.07784</a> v2）。実装は mmdetection 3.3.0、実測は RTX 5070 と PyTorch 2.10 で行いました。論文の数字と、ここで測った数字は分けて書いています。<br>牛の写真：「Cattle in a Pasture」Alabama Extension（ACES・Justin Miller）、CC0 1.0、Wikimedia Commons。<br>関連：<a href="https://manabi-no-note.web.app/sentan/">先端技術ノート</a>（画像認識・LLM・GPU を論文の数式で）・<a href="https://kalman-note.web.app/">カルマンフィルタ・ノート</a></div></footer>
+<nav class="sister-sites" aria-label="姉妹サイト" style="clear:both;max-width:60rem;margin:2.5rem auto 1rem;padding:0 16px;font-size:13px;line-height:2;text-align:center;opacity:.75"><span style="margin-right:.4em">姉妹サイト：</span><a href="https://manabi-no-note.web.app/" style="color:inherit;margin:0 .6em;white-space:nowrap">学びのノート（AI・暗号・哲学・英語・数学）</a> <a href="https://ai-mure.web.app/" style="color:inherit;margin:0 .6em;white-space:nowrap">AIを群れで回す（Claude Code の力を引き出す設計図）</a> <a href="https://zaiya-ronbun.web.app/" style="color:inherit;margin:0 .6em;white-space:nowrap">在野で論文を書く（大学に行かずに書きやすい分野と投稿先）</a> <a href="https://hakase-cs.web.app/" style="color:inherit;margin:0 .6em;white-space:nowrap">社会人博士 CS 分野くらべ（34 分野の研究の難しさ）</a> <a href="https://kalman-note.web.app/" style="color:inherit;margin:0 .6em;white-space:nowrap">カルマンフィルタ・ノート（数式で導く状態推定）</a> <a href="https://ie-gpu.web.app/" style="color:inherit;margin:0 .6em;white-space:nowrap">GPU を家のサーバーにする（アプリのアイデアと家でやる理由）</a> <a href="https://api-zukan.web.app/" style="color:inherit;margin:0 .6em;white-space:nowrap">API ずかん（無料で使える Web API）</a> <a href="https://fukuoka-tsudoi.web.app/" style="color:inherit;margin:0 .6em;white-space:nowrap">福岡のつどい（勉強会・読書会・集まり）</a> <a href="https://seiho-kenzen.web.app/" style="color:inherit;margin:0 .6em;white-space:nowrap">生保の健全性くらべ（ソルベンシー・マージン比率・基礎利益）</a> <a href="https://bunka-shihon.web.app/" style="color:inherit;margin:0 .6em;white-space:nowrap">都道府県の文化資本くらべ（学歴・施設・ふるまいの統計）</a> <a href="https://shichoson-ranking.web.app/" style="color:inherit;margin:0 .6em;white-space:nowrap">市区町村ランキング（所得・平均年齢・人口）</a> <a href="https://bijutsukan-tanoshimu.web.app/" style="color:inherit;margin:0 .6em;white-space:nowrap">美術館を徹底的に楽しむ（見方の技・研究・全国の美術館）</a></nav><script async src="https://unei-dash.web.app/pv.js" data-site="rtmdet-note"></script>
+</body>
+</html>

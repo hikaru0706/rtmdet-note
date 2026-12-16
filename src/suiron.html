@@ -1,0 +1,126 @@
+<!--title: 推論と実装：後処理の順番・時間の内訳・マスクの引き伸ばしの重さ-->
+<!--desc: RTMDet-Ins-tiny の推論を mmdetection 3.3.0 の実装と RTX 5070 の実測で読む。640×640 の各段の形、スコアの足切り→箱の復元→NMS→上位 100 個だけマスク、という後処理の順番、起動のすき間と計算の時間、物体数ごとのマスクの時間とメモリ、箱の枝が分類の塔をもう一度計算している重複（除くと頭が 2 割速い）。-->
+<div class="hero">
+  <p class="eyebrow">実装 ・ mmdetection 3.3.0 ・ RTX 5070 での実測</p>
+  <h1>推論と実装</h1>
+  <p class="lead">論文の速度は RTX 3090・TensorRT・FP16 での値です。ここでは公開の実装（mmdetection 3.3.0）を PyTorch のまま動かし、RTMDet-Ins-tiny の推論のどこに時間がかかるかを測りました。動的畳み込みそのものは軽く、重いのはマスクを画像の大きさに引き伸ばす部分だ、というのが一番の発見です。</p>
+</div>
+
+<nav class="toc"><strong>目次</strong><ol>
+  <li><a href="#shapes">640×640 で通る形</a></li>
+  <li><a href="#post">後処理の順番</a></li>
+  <li><a href="#time">時間の内訳</a></li>
+  <li><a href="#mask">マスクの計算と引き伸ばし</a></li>
+  <li><a href="#dup">箱の枝の重複</a></li>
+  <li><a href="#grouped">groups 畳み込みと行列の積</a></li>
+</ol></nav>
+
+<article>
+<section id="shapes">
+  <h2><span class="no">01</span>640×640 で通る形</h2>
+  <p class="src">実測（RTMDet-Ins-tiny、バッチ 1）</p>
+  <div class="tablewrap"><table>
+    <thead><tr><th>場所</th><th>P3（stride 8）</th><th>P4（16）</th><th>P5（32）</th></tr></thead>
+    <tr><td>backbone の出力</td><td class="mono">96×80×80</td><td class="mono">192×40×40</td><td class="mono">384×20×20</td></tr>
+    <tr><td>neck の出力</td><td class="mono">96×80×80</td><td class="mono">96×40×40</td><td class="mono">96×20×20</td></tr>
+    <tr><td>分類（80 クラス）</td><td class="mono">80×80×80</td><td class="mono">80×40×40</td><td class="mono">80×20×20</td></tr>
+    <tr><td>箱（4 辺までの距離）</td><td class="mono">4×80×80</td><td class="mono">4×40×40</td><td class="mono">4×20×20</td></tr>
+    <tr class="me"><td>カーネル（169 個）</td><td class="mono">169×80×80</td><td class="mono">169×40×40</td><td class="mono">169×20×20</td></tr>
+    <tr><td>マスク特徴（共通）</td><td class="mono" colspan="3">8×80×80（P3 の大きさに 1 枚だけ）</td></tr>
+  </table></div>
+  <p>点の数は \(80^2 + 40^2 + 20^2 = 8400\)。点の位置は、格子の添字に stride をかけた値（mmdetection の <code>MlvlPointGenerator</code> は <code>offset=0</code>）で、セルの中心ではなく左上の角に当たります。相対座標の \(c_k\) もこの位置です。</p>
+</section>
+
+<section id="post">
+  <h2><span class="no">02</span>後処理の順番</h2>
+  <p class="src">実装 <code>RTMDetInsHead._predict_by_feat_single</code>・<code>_bbox_mask_post_process</code>、設定 <code>test_cfg</code></p>
+  <ol class="kp">
+    <li><b>点数</b>：段ごとに、分類の出力にシグモイドをかける。</li>
+    <li><b>足切り</b>：段ごとに、（点, クラス）の組で点数 0.05 より大きいものを残し、多い順に最大 1000 組（<code>score_thr=0.05</code>、<code>nms_pre=1000</code>）。1 つの点が 2 つのクラスで残ることもある。箱と 169 個の数もいっしょに取り出す。</li>
+    <li><b>箱の復元</b>：点 \((p_x, p_y)\) から 4 辺までの距離 \((l, t, r, b)\) を、画像の範囲に収めて
+      <div class="eq">$$\hat b = (p_x - l,\ p_y - t,\ p_x + r,\ p_y + b), \qquad (l,t,r,b) = s\cdot\relu(\text{出力})$$</div>
+      距離は頭の出力に stride \(s\) をかけたもの（RTMDetInsSepBNHead では ReLU で負にならないようにしている）。</li>
+    <li><b>NMS</b>：クラスごとに IoU 0.6 で重なりを消し（<code>batched_nms</code>）、点数の上位 100 個を残す（<code>max_per_img=100</code>）。</li>
+    <li><b>マスク</b>：残った最大 100 個の点だけについて、169 個の数で動的畳み込みをする（1/8 の大きさ）。</li>
+    <li><b>引き伸ばし</b>：双線形補間で 8 倍にし、元の画像の大きさに合わせるならもう一度補間して切り抜く。シグモイドをかけて 0.5 で 2 値にする（<code>mask_thr_binary=0.5</code>）。</li>
+  </ol>
+  <p>マスクを NMS の<b>後</b>に計算するのが要点です。NMS の前には何千もの候補がありますが、マスクを作るのは最後に残った物体の分だけです。逆に言うと、<b>NMS ではマスクの重なりは見ていません</b>。箱がずれて重なりが小さい 2 つの予測は、マスクがほぼ同じでも両方残ります。</p>
+  <aside class="side"><b>注</b>論文の速度は、物体検出の表では NMS を含まず、インスタンス分割の表では NMS と上位 100 個のマスクの後処理を含みます（論文 4.1 節）。tiny で 0.98 ms と 1.70 ms の差には、この違いも入っています。</aside>
+</section>
+
+<section id="time">
+  <h2><span class="no">03</span>時間の内訳</h2>
+  <p class="src">実測：RTX 5070・PyTorch 2.10・CUDA 12.8、入力 1×3×640×640、200 回の中央値（30 回の空回しの後）</p>
+  <div class="tablewrap"><table>
+    <caption>RTMDet-Ins-tiny の順伝播（後処理を除く、ミリ秒）</caption>
+    <thead><tr><th></th><th class="num">そのまま実行</th><th class="num">CUDA Graph</th></tr></thead>
+    <tr><td>backbone（FP32）</td><td class="num">2.22</td><td></td></tr>
+    <tr><td>neck（FP32）</td><td class="num">1.69</td><td></td></tr>
+    <tr><td>頭（マスク特徴ヘッドを含む、FP32）</td><td class="num">1.51</td><td></td></tr>
+    <tr><td>　うちマスク特徴ヘッド</td><td class="num">0.40</td><td></td></tr>
+    <tr><td>全体（FP32）</td><td class="num">5.62</td><td class="num">2.81</td></tr>
+    <tr><td>全体（FP16、autocast）</td><td class="num">6.34</td><td class="num">2.14</td></tr>
+  </table></div>
+  <p>読み方：</p>
+  <ul class="kp">
+    <li><b>そのまま実行すると、時間の半分は GPU の計算ではない</b>。CUDA Graph（カーネルの起動の列を録画して一度に流す）にすると 5.62 → 2.81 ms。tiny はカーネル 1 つ 1 つが小さいので、CPU から GPU に仕事を出す間のすき間が目立ちます。</li>
+    <li><b>FP16 は、そのままでは遅くなる</b>（5.62 → 6.34 ms）。autocast は型の変換の処理を足すので、起動のすき間がさらに増えます。CUDA Graph にすると FP16 の方が 24% 速い（2.81 → 2.14 ms）。</li>
+    <li>論文の 1.70 ms（3090・TensorRT・FP16、NMS とマスクの後処理を含む）は、層をつなげて起動の数を減らした値です。PyTorch のまま速さを比べるなら、こうした条件の違いを揃える必要があります。</li>
+  </ul>
+</section>
+
+<section id="mask">
+  <h2><span class="q">問</span>マスクの部分は、物体が増えるとどれだけ重くなるか</h2>
+  <p class="src">実測（FP32・そのまま実行、ミリ秒。169 個の数は乱数、マスク特徴は本物）</p>
+  <div class="tablewrap"><table>
+    <thead><tr><th>物体の数 \(K\)</th><th class="num">1</th><th class="num">10</th><th class="num">30</th><th class="num">100</th></tr></thead>
+    <tr><td>動的畳み込み（80×80）</td><td class="num">0.22</td><td class="num">0.33</td><td class="num">0.46</td><td class="num">1.03</td></tr>
+    <tr><td>640×640 に引き伸ばして 2 値に</td><td class="num">0.03</td><td class="num">0.07</td><td class="num">0.34</td><td class="num">1.30</td></tr>
+    <tr class="me"><td>1920×1080 に引き伸ばして 2 値に</td><td class="num">0.11</td><td class="num">0.65</td><td class="num">1.96</td><td class="num">7.05</td></tr>
+    <tr><td>引き伸ばした値の大きさ（1080p、FP32）</td><td class="num">8 MB</td><td class="num">83 MB</td><td class="num">249 MB</td><td class="num">829 MB</td></tr>
+  </table></div>
+  <p>動的畳み込みは、100 物体でも 1 ms ほどです（1 画素あたりの積和は 152 回）。重いのは<b>引き伸ばしの方</b>で、出力の画素数 × 物体の数に比例します。1080p で 100 物体なら 7 ms と 829 MB で、順伝播全体（CUDA Graph で 2〜3 ms）より重くなります。動的畳み込みで頭を軽くした結果、マスクの後処理が残った重さになる、ということです。</p>
+  <p>一般的な軽くする方法（どれも出力のマスクの意味は変えない、または変化が小さい）：</p>
+  <ul class="kp">
+    <li><b>シグモイドを省く</b>：\(\sigma(x) > 0.5 \iff x > 0\)。引き伸ばした値を 0 と比べれば同じ 2 値のマスクになる。</li>
+    <li><b>要る物体だけ引き伸ばす</b>：点数で足切りしてから引き伸ばす。表示しない物体の分は作らない。</li>
+    <li><b>箱の中だけ引き伸ばす</b>：箱の外のマスクは使わないなら、箱の範囲だけを補間して画像に貼る（Mask R-CNN が 28×28 のマスクを箱に貼るのと同じ考え方）。メモリは物体の面積の合計に比例するようになる。ただし箱の外にはみ出したマスクは切れる。</li>
+    <li><b>小さい解像度で済ませる</b>：使い道（面積・重心・輪郭）によっては、1/4 や 1/8 のまま計算できる。</li>
+  </ul>
+</section>
+
+<section id="dup">
+  <h2><span class="q">問</span>箱の枝が分類の塔をもう一度計算している？</h2>
+  <p class="src">mmdetection 3.3.0 <code>mmdet/models/dense_heads/rtmdet_ins_head.py</code>（Apache License 2.0）</p>
+  <p>インスタンス分割の頭 <code>RTMDetInsSepBNHead</code> の層の組み立てには、次の行があります。</p>
+<pre class="code"><code>            self.cls_convs.append(cls_convs)
+            self.reg_convs.append(cls_convs)      # 920 行目：reg に cls と同じものを入れている
+            self.kernel_convs.append(kernel_convs)</code></pre>
+  <p>箱の枝の 2 層（<code>reg_convs</code>）は、分類の枝の 2 層（<code>cls_convs</code>）と<b>同じ部品</b>です（すぐ上で作った <code>reg_convs</code> は使われずに捨てられる）。物体検出だけの <code>RTMDetSepBNHead</code> では別々なので、インスタンス分割の頭だけの形です。公開されている重みはこの形で学習されていて、パラメータの数（5.6M）も論文の表 3 と合います。意図した共有かどうかは、コードからは分かりません。</p>
+  <p>ところが順伝播では、同じ入力に同じ 2 層を<b>2 回</b>かけています。</p>
+<pre class="code"><code>            for cls_layer in self.cls_convs[idx]:
+                cls_feat = cls_layer(cls_feat)
+            ...
+            for reg_layer in self.reg_convs[idx]:   # 中身は cls_convs と同じ
+                reg_feat = reg_layer(reg_feat)       # → reg_feat は cls_feat と同じ値</code></pre>
+  <p>そこで、2 回目を省いて <code>cls_feat</code> をそのまま箱の 1×1 に渡すように書き換え、時間を測りました。出力は 3 段とも <code>torch.equal</code> で完全に一致します。</p>
+  <div class="tablewrap"><table>
+    <thead><tr><th>ミリ秒</th><th class="num">元の実装</th><th class="num">重複を省く</th><th class="num">短縮</th></tr></thead>
+    <tr><td>頭だけ（FP32、そのまま実行）</td><td class="num">1.51</td><td class="num">1.14</td><td class="num">−24%</td></tr>
+    <tr><td>頭だけ（FP16、CUDA Graph）</td><td class="num">0.81</td><td class="num">0.65</td><td class="num">−20%</td></tr>
+    <tr class="me"><td>全体（FP16、CUDA Graph）</td><td class="num">2.14</td><td class="num">1.98</td><td class="num">−8%</td></tr>
+  </table></div>
+  <p>重みを学習し直す必要はなく、推論の書き方を変えるだけで 8% 速くなります。ONNX などに書き出す場合も、書き出す前の順伝播でこの重複を除いておけば、同じ計算が 2 回入らずに済みます（書き出しの道具が同じ計算をまとめてくれることもあります）。</p>
+</section>
+
+<section id="grouped">
+  <h2><span class="no">06</span>groups 畳み込みと行列の積</h2>
+  <p>mmdetection は、\(K\) 個の物体の動的畳み込みを、入力を \(K\) 回複製して <code>groups=K</code> の 1×1 畳み込みで計算しています。同じ計算は、169 個の数を \(K\times8\times10\) などの行列に並べ替えて、行列の積（<code>einsum</code>）で書くこともできます（値の差は最大 \(4.5\times10^{-8}\)）。</p>
+  <div class="tablewrap"><table>
+    <thead><tr><th>ミリ秒（FP32、そのまま実行）</th><th class="num">K=1</th><th class="num">10</th><th class="num">30</th><th class="num">100</th></tr></thead>
+    <tr><td>groups 畳み込み（mmdetection）</td><td class="num">0.22</td><td class="num">0.33</td><td class="num">0.46</td><td class="num">1.03</td></tr>
+    <tr><td>行列の積（einsum）</td><td class="num">0.24</td><td class="num">0.26</td><td class="num">0.34</td><td class="num">0.76</td></tr>
+  </table></div>
+  <p>物体が多いと行列の積の方が 25% ほど速くなりますが、どちらも 1 ms 前後で、前の節の引き伸ばしに比べれば小さな差です。書き出し先（TensorRT など）で groups の大きい畳み込みや動的な形がうまく扱えないときに、書き方の候補になります。</p>
+</section>
+</article>

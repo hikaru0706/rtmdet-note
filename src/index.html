@@ -1,0 +1,175 @@
+<!--title: RTMDet を読む ― 実時間の検出とインスタンス分割を、式と実装と実測で-->
+<!--desc: 物体検出器 RTMDet（Lyu ほか 2022）と RTMDet-Ins を論文の式・mmdetection の実装・RTX 5070 での実測で読むノート。大きなカーネルの基本ブロック、BN だけ分けるヘッド、動的ソフトラベル割り当て、そして「なぜマスクの重みを物体ごとに作るのか（動的畳み込み）」を、学習済みの重みで動かして確かめる。-->
+<div class="hero">
+  <p class="eyebrow">arXiv:2212.07784 ・ Lyu, Zhang, Huang, Zhou, Wang, Liu, Zhang, Chen (2022)</p>
+  <h1>RTMDet を読む</h1>
+  <p class="lead">RTMDet は、YOLO の系列と同じ「1 段で全部出す」型の、速い物体検出器です。少し足すだけでインスタンス分割（RTMDet-Ins）と回転した箱の検出（RTMDet-R）にも使えます。このノートでは論文の式を一つずつ追い、mmdetection の実装で確かめ、手元の GPU で測ります。中心の問いは一つです。<b>マスクを出すのに、なぜ畳み込みの重みを物体ごとに作るのか。</b></p>
+</div>
+
+<nav class="toc"><strong>このページ</strong><ol>
+  <li><a href="#claims">論文の主張を 5 行で</a></li>
+  <li><a href="#arch">全体の形（tiny、640×640）</a></li>
+  <li><a href="#numbers">論文の数字</a></li>
+  <li><a href="#why">「なぜ」の一覧</a></li>
+  <li><a href="#pages">ページの順</a></li>
+  <li><a href="#rules">このノートの決まり</a></li>
+</ol></nav>
+
+<article>
+<section id="claims">
+  <h2><span class="no">01</span>論文の主張を 5 行で</h2>
+  <p class="src">論文 1 章・3 章</p>
+  <ol class="kp">
+    <li><b>基本ブロックに 5×5 の depthwise 畳み込み</b>を入れて、見える範囲（受容野）を安く広げる。代わりにブロックの数を減らして幅を増やし、backbone と neck の容量をそろえる（<a href="/kouzou">構造</a>）。</li>
+    <li><b>検出ヘッドは段（P3・P4・P5）で畳み込みの重みを共有し、BN だけを段ごとに分ける</b>。パラメータを減らしつつ精度を落とさない（<a href="/kouzou#head">構造 05</a>）。</li>
+    <li><b>動的なラベル割り当てのコストに、ソフトラベル・\(-\log\IoU\)・柔らかい中心の事前分布を入れる</b>（式 1〜4）。どの予測点に何を学ばせるかの選び方を良くする（<a href="/wariate">割り当て</a>）。</li>
+    <li><b>キャッシュつきの Mosaic / MixUp で 280 エポック、最後の 20 エポックは弱い増強（LSJ）</b>。最適化は AdamW と flat-cosine（<a href="/kunren">学習</a>）。</li>
+    <li><b>カーネル予測ヘッドとマスク特徴ヘッドを足すと、インスタンス分割になる</b>。物体ごとに 169 個の数を予測し、それを 3 層の 1×1 畳み込みの重みとして使う（CondInst と同じ「動的畳み込み」。<a href="/doteki">動的畳み込み</a>）。</li>
+  </ol>
+  <p>論文の題は「An Empirical Study（実験による研究）」です。新しい理論を一つ出す論文ではなく、構造・割り当て・増強・最適化の小さな選択を一つずつ測り、良いものを積み上げた報告です。だから「なぜその選択か」を、論文の表の数字で一つずつ確かめながら読むのが合っています。</p>
+</section>
+
+<section id="arch">
+  <h2><span class="no">02</span>全体の形（RTMDet-Ins-tiny、入力 640×640）</h2>
+  <p class="src">論文 図 2・図 4、mmdetection 3.3.0 の設定 rtmdet-ins_tiny_8xb32-300e_coco.py（形は手元で測った値）</p>
+  <div class="tablewrap" style="margin:0">
+  <figure class="fig" style="min-width:640px">
+    <svg viewBox="0 0 720 410" role="img" aria-label="RTMDet-Ins の全体図">
+      <defs>
+        <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="currentColor" style="fill:var(--ink)"/></marker>
+        <marker id="ahs" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--shu)"/></marker>
+      </defs>
+      <text x="150" y="26" text-anchor="middle" font-size="13" font-weight="700">backbone（CSPNeXt）</text>
+      <text x="355" y="26" text-anchor="middle" font-size="13" font-weight="700">neck（CSPNeXt-PAFPN）</text>
+      <text x="555" y="26" text-anchor="middle" font-size="13" font-weight="700">head（3 段）</text>
+      <rect class="bx" x="8" y="150" width="64" height="58"/>
+      <text x="40" y="175" text-anchor="middle" font-size="12">画像</text>
+      <text class="mono" x="40" y="194" text-anchor="middle" font-size="10">3×640×640</text>
+      <path class="ar" d="M72,179 L92,179"/>
+      <rect class="bx" x="94" y="44" width="112" height="250"/>
+      <text x="150" y="62" text-anchor="middle" font-size="11" style="fill:var(--muted)">stem → 4 stage</text>
+      <rect class="bx" x="104" y="76" width="92" height="44"/>
+      <text x="150" y="94" text-anchor="middle" font-size="12">C3（1/8）</text>
+      <text class="mono" x="150" y="111" text-anchor="middle" font-size="10">96×80×80</text>
+      <rect class="bx" x="104" y="156" width="92" height="44"/>
+      <text x="150" y="174" text-anchor="middle" font-size="12">C4（1/16）</text>
+      <text class="mono" x="150" y="191" text-anchor="middle" font-size="10">192×40×40</text>
+      <rect class="bx" x="104" y="236" width="92" height="44"/>
+      <text x="150" y="254" text-anchor="middle" font-size="12">C5（1/32）</text>
+      <text class="mono" x="150" y="271" text-anchor="middle" font-size="10">384×20×20</text>
+      <path class="ar" d="M196,98 L298,98"/><path class="ar" d="M196,178 L298,178"/><path class="ar" d="M196,258 L298,258"/>
+      <rect class="bx" x="300" y="76" width="110" height="44"/>
+      <text x="355" y="94" text-anchor="middle" font-size="12">P3</text>
+      <text class="mono" x="355" y="111" text-anchor="middle" font-size="10">96×80×80</text>
+      <rect class="bx" x="300" y="156" width="110" height="44"/>
+      <text x="355" y="174" text-anchor="middle" font-size="12">P4</text>
+      <text class="mono" x="355" y="191" text-anchor="middle" font-size="10">96×40×40</text>
+      <rect class="bx" x="300" y="236" width="110" height="44"/>
+      <text x="355" y="254" text-anchor="middle" font-size="12">P5</text>
+      <text class="mono" x="355" y="271" text-anchor="middle" font-size="10">96×20×20</text>
+      <path class="ln2" d="M316,236 L316,200 M316,156 L316,120"/><path class="ln2" d="M394,120 L394,156 M394,200 L394,236"/>
+      <text x="268" y="140" font-size="10" style="fill:var(--muted)">上から下・</text>
+      <text x="268" y="152" font-size="10" style="fill:var(--muted)">下から上へ混ぜる</text>
+      <path class="ar" d="M410,98 L478,98"/><path class="ar" d="M410,178 L478,178"/><path class="ar" d="M410,258 L478,258"/>
+      <g font-size="10.5">
+        <rect class="bx" x="480" y="70" width="150" height="56"/>
+        <text x="488" y="88">分類 <tspan class="mono">80×80×80</tspan></text>
+        <text x="488" y="103">箱 <tspan class="mono">4×80×80</tspan></text>
+        <text x="488" y="118" class="shu">カーネル <tspan class="mono" style="fill:var(--shu)">169×80×80</tspan></text>
+        <rect class="bx" x="480" y="150" width="150" height="56"/>
+        <text x="488" y="168">分類 <tspan class="mono">80×40×40</tspan></text>
+        <text x="488" y="183">箱 <tspan class="mono">4×40×40</tspan></text>
+        <text x="488" y="198" class="shu">カーネル <tspan class="mono" style="fill:var(--shu)">169×40×40</tspan></text>
+        <rect class="bx" x="480" y="230" width="150" height="56"/>
+        <text x="488" y="248">分類 <tspan class="mono">80×20×20</tspan></text>
+        <text x="488" y="263">箱 <tspan class="mono">4×20×20</tspan></text>
+        <text x="488" y="278" class="shu">カーネル <tspan class="mono" style="fill:var(--shu)">169×20×20</tspan></text>
+      </g>
+      <text x="642" y="150" font-size="11">合わせて</text>
+      <text x="642" y="166" font-size="11"><tspan class="mono" style="fill:var(--ink)">8400</tspan> 点</text>
+      <text x="642" y="182" font-size="11">→ 点数・</text>
+      <text x="642" y="198" font-size="11">NMS →</text>
+      <text x="642" y="214" font-size="11">箱とクラス</text>
+      <path class="ar" d="M355,280 L355,322"/>
+      <text x="362" y="306" font-size="10" style="fill:var(--muted)">P3〜P5 を混ぜる</text>
+      <rect class="bx" x="300" y="324" width="110" height="52"/>
+      <text x="355" y="344" text-anchor="middle" font-size="11">マスク特徴ヘッド</text>
+      <text class="mono" x="355" y="362" text-anchor="middle" font-size="10">8×80×80</text>
+      <rect class="bxs" x="460" y="324" width="170" height="52"/>
+      <text x="545" y="344" text-anchor="middle" font-size="11.5" class="shu" font-weight="700">動的畳み込み ×3（1×1）</text>
+      <text x="545" y="362" text-anchor="middle" font-size="10">物体ごとに別の重み（169 個）</text>
+      <path class="ars" d="M600,286 L600,322"/>
+      <text x="606" y="306" font-size="10" class="shu">NMS で残った点の 169 個</text>
+      <path class="ar" d="M410,350 L458,350"/>
+      <path class="ar" d="M630,350 L652,350"/>
+      <rect class="bx" x="654" y="328" width="58" height="44"/>
+      <text x="683" y="347" text-anchor="middle" font-size="11">マスク</text>
+      <text x="683" y="363" text-anchor="middle" font-size="9.5" class="mono">K×80×80</text>
+      <text x="8" y="400" font-size="10.5" style="fill:var(--muted)">マスク特徴ヘッド：P3・P4・P5 を P3 の大きさにそろえて混ぜ、8 チャネルにする。そこに相対座標 2 チャネルを足し、10 チャネルを動的畳み込みに入れる。</text>
+    </svg>
+    <figcaption><b>図 1</b>RTMDet-Ins-tiny の形。数字はチャネル×高さ×幅（バッチを除く）。分類の 80 は COCO のクラス数。マスクは 1/8 の解像度で計算し、最後に 8 倍に引き伸ばす。tiny はパラメータ 5.64M（手元で数えた値、論文は 5.6M）。</figcaption>
+  </figure>
+  </div>
+  <p>流れを一文で言うと、<b>8400 個の点がそれぞれ「この点を中心にした物体のクラス・箱・マスク用の 169 個の数」を予測し、良い点だけを残して、残った点の 169 個の数でマスクを描く</b>、です。検出だけの RTMDet は、図の赤い部分（カーネルとマスク特徴と動的畳み込み）がありません。</p>
+  <aside class="side"><b>注</b>stride（段の幅）は 8・16・32。640÷8＝80 なので P3 は 80×80 点、合わせて 80²＋40²＋20²＝8400 点。</aside>
+</section>
+
+<section id="numbers">
+  <h2><span class="no">03</span>論文の数字</h2>
+  <p class="src">論文 表 2・表 3（COCO val2017、NVIDIA 3090、TensorRT 8.4.3、FP16、バッチ 1）</p>
+  <div class="tablewrap"><table>
+    <thead><tr><th>モデル</th><th class="num">パラメータ</th><th class="num">FLOPs</th><th class="num">時間</th><th class="num">箱 AP</th><th class="num">マスク AP</th></tr></thead>
+    <tr class="me"><td>RTMDet-tiny</td><td class="num">4.8M</td><td class="num">8.1G</td><td class="num">0.98 ms</td><td class="num">41.1</td><td class="num">―</td></tr>
+    <tr><td>RTMDet-s</td><td class="num">8.99M</td><td class="num">14.8G</td><td class="num">1.22 ms</td><td class="num">44.6</td><td class="num">―</td></tr>
+    <tr><td>RTMDet-x</td><td class="num">94.9M</td><td class="num">141.7G</td><td class="num">3.10 ms</td><td class="num">52.8</td><td class="num">―</td></tr>
+    <tr class="me"><td>RTMDet-Ins-tiny</td><td class="num">5.6M</td><td class="num">11.8G</td><td class="num">1.70 ms</td><td class="num">40.5</td><td class="num">35.4</td></tr>
+    <tr><td>RTMDet-Ins-s</td><td class="num">10.2M</td><td class="num">21.5G</td><td class="num">1.93 ms</td><td class="num">44.0</td><td class="num">38.7</td></tr>
+    <tr><td>RTMDet-Ins-x</td><td class="num">102.7M</td><td class="num">182.7G</td><td class="num">5.31 ms</td><td class="num">52.4</td><td class="num">44.6</td></tr>
+  </table></div>
+  <p>検出だけの時間には NMS が入っていません。インスタンス分割の時間には、NMS と上位 100 個のマスクの後処理が入っています（表 3 の説明文）。同じ「ms」でも中身が違うので、比べるときは注意します。</p>
+  <aside class="side"><b>注</b>論文は「インスタンス分割の分はおよそ 10% のパラメータ」と書きますが、表から計算すると tiny は 4.8M→5.6M で約 17%、x は約 8% です。小さいモデルほど割合は大きくなります。</aside>
+</section>
+
+<section id="why">
+  <h2><span class="no">04</span>「なぜ」の一覧</h2>
+  <p>このノートは、各ページを「なぜその選択なのか」という問いで組んでいます。気になる問いから読んでもかまいません。</p>
+  <ol class="why">
+    <li><a href="/kouzou#large">なぜ 3×3 ではなく、5×5 の depthwise 畳み込みなのか</a><span>受容野は広がるのに、パラメータは 5×5 の普通の畳み込みの約 1/20。7×7 は遅くなる。</span></li>
+    <li><a href="/kouzou#width">なぜブロックを減らして、幅を増やすのか</a><span>GPU は層を順にしか進めない。深さは時間に効き、幅は並列で吸収できる。</span></li>
+    <li><a href="/kouzou#head">なぜ重みは共有して、BN だけ段ごとに分けるのか</a><span>段ごとに特徴の平均と分散が違う。BN は推論では畳み込みに畳み込めるので、分けても速さは同じ。</span></li>
+    <li><a href="/wariate#why">なぜラベルの割り当てを「動的」にするのか</a><span>どの点が物体を担当するかを、今の予測の良さで決める。</span></li>
+    <li><a href="/wariate#soft">なぜ分類のコストにソフトラベル（IoU）を使うのか</a><span>点数は高いが箱が悪い予測を、正例に選ばないため。</span></li>
+    <li><a href="/wariate#logiou">なぜ割り当てでは GIoU ではなく \(-\log\IoU\) なのか</a><span>悪い組み合わせほどコストを大きく引き離す。</span></li>
+    <li><a href="/doteki">なぜマスクの重みを物体ごとに作るのか（動的畳み込み）</a><span>重みが固定の畳み込みは、同じ見た目の 2 頭に違う答えを出せない。</span></li>
+    <li><a href="/doteki#coord">なぜ相対座標を足すのか</a><span>重みだけでは「どこの」物体かが分からない。学習済みの重みで外すと、マスクの 39% が別の牛に出る。</span></li>
+    <li><a href="/doteki#small">なぜ 3 層・8 チャネル・169 個で足りるのか</a><span>「どの物体か」は外から渡すので、頭は「近くて、それらしい」を判定するだけでよい。</span></li>
+    <li><a href="/doteki#train">なぜマスクの損失が Dice なのか</a><span>前景が小さい不均衡に強く、作った重みに特別な初期化が要らない。</span></li>
+    <li><a href="/kunren#twostage">なぜ強い増強を最後の 20 エポックでやめるのか</a><span>Mosaic と MixUp は強いが、実際の写真とは違う画像を作る。</span></li>
+    <li><a href="/kunren#opt">なぜ SGD ではなく AdamW なのか</a><span>強い増強の下で SGD は収束が不安定だった（表 8）。</span></li>
+    <li><a href="/suiron#time">なぜ時間がかかるのは、動的畳み込みよりマスクを大きくするところなのか</a><span>100 個のマスクを 1080p にすると float で 829 MB。</span></li>
+  </ol>
+</section>
+
+<section id="pages">
+  <h2><span class="no">05</span>ページの順</h2>
+  <dl class="pages">
+    <dt><span class="n">01</span><a href="/kouzou">構造</a></dt><dd>CSPNeXt の基本ブロック、幅と深さ、backbone と neck の釣り合い、BN だけ分けるヘッド。</dd>
+    <dt><span class="n">02</span><a href="/wariate">ラベル割り当てと損失</a></dt><dd>動的ソフトラベル割り当ての式 1〜4、dynamic k、損失（QFL・GIoU・Dice）。コストを手で動かす計算機つき。</dd>
+    <dt><span class="n">03</span><a href="/doteki">動的畳み込み</a></dt><dd>このノートの中心。インスタンス分割の難しさ、切り抜く・混ぜる・重みを作るの比較、169 個の内訳、相対座標、なぜ小さくて済むか。</dd>
+    <dt><span class="n">04</span><a href="/jikken">学習済みの重みで試す</a></dt><dd>公開の RTMDet-Ins-tiny を牛の写真に当て、169 個の数・相対座標・中心の位置をブラウザで動かす。</dd>
+    <dt><span class="n">05</span><a href="/kunren">学習の工夫</a></dt><dd>キャッシュつき Mosaic / MixUp、2 段階の学習、AdamW と flat-cosine、YOLOX-s からの積み上げ。</dd>
+    <dt><span class="n">06</span><a href="/suiron">推論と実装</a></dt><dd>後処理の順番、RTX 5070 での時間、マスクの引き伸ばしの重さ、mmdetection の実装の読みどころ。</dd>
+    <dt><span class="n">07</span><a href="/bunken">読む順と文献</a></dt><dd>FCOS → ATSS → OTA → YOLOX → GFL → RTMDet と、CondInst と動的畳み込みの系譜。</dd>
+  </dl>
+</section>
+
+<section id="rules">
+  <h2><span class="no">06</span>このノートの決まり</h2>
+  <ul class="kp">
+    <li>論文は arXiv の v2（2022 年 12 月 16 日）で読みます。式・表の番号は論文のものです。</li>
+    <li>実装は mmdetection 3.3.0（公開されている版）の <code>RTMDetInsSepBNHead</code>・<code>DynamicSoftLabelAssigner</code> などで確かめます。論文に書いてなくて実装で決まっていることは「実装では」と書き分けます。</li>
+    <li>「手元で測った」数字は、RTX 5070（12 GB）・PyTorch 2.10（CUDA 12.8）・公開の COCO 学習済み重みで測ったものです。論文の 3090＋TensorRT の数字とは直接比べられません。</li>
+    <li>数式の例の数値は、すべてスクリプトで計算してから載せています。</li>
+  </ul>
+</section>
+</article>

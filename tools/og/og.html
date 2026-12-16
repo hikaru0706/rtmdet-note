@@ -1,0 +1,23 @@
+<!doctype html><html><head><meta charset="utf-8">
+<link href="https://fonts.googleapis.com/css2?family=BIZ+UDPGothic:wght@400;700&family=BIZ+UDPMincho:wght@700&family=IBM+Plex+Mono:wght@500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.19.0/katex.min.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.19.0/katex.min.js"></script>
+<style>
+html,body{margin:0;width:1200px;height:630px;overflow:hidden}
+body{background:#f4efe4;color:#23201b;font-family:"BIZ UDPGothic",sans-serif;box-sizing:border-box;padding:44px 60px 0}
+.top{border-bottom:2px solid #23201b;padding-bottom:16px;display:flex;align-items:flex-end;justify-content:space-between}
+.eyebrow{font-family:"IBM Plex Mono",monospace;font-size:19px;color:#b0412b;letter-spacing:.04em}
+h1{font-family:"BIZ UDPMincho",serif;font-size:66px;margin:6px 0 0;line-height:1.1}
+.q{font-family:"BIZ UDPMincho",serif;font-size:28px;margin:22px 0 6px;display:flex;align-items:center;gap:14px}
+.q span{background:#b0412b;color:#f4efe4;font-family:"BIZ UDPGothic";font-size:18px;padding:3px 7px}
+.m{font-size:22px;border-left:3px solid #b0412b;padding:2px 0 2px 18px;margin:12px 0 18px}
+.m .katex-display{margin:0;text-align:left}
+img{display:block;width:1080px;height:auto;border:1.5px solid #23201b}
+.url{font-family:"IBM Plex Mono",monospace;font-size:18px;color:#6b6358;text-align:right}
+</style></head><body>
+<div class="top"><div><div class="eyebrow">RTMDet / RTMDet-Ins ・ 式と実装と実測</div><h1>RTMDet を読む</h1></div><div class="url">rtmdet-note.web.app</div></div>
+<div class="q"><span>問</span>なぜマスクの重みを、物体ごとに作るのか</div>
+<div class="m" id="m">m_k(p) = \sigma\big(W^3_k\,\mathrm{ReLU}(W^2_k\,\mathrm{ReLU}(W^1_k[\,r_k(p);\,F(p)\,] + b^1_k) + b^2_k) + b^3_k\big),\quad r_k(p) = (c_k - p)/8s_k</div>
+<img src="cows_masks.jpg">
+<script>katex.render(document.getElementById('m').textContent,document.getElementById('m'),{throwOnError:false,displayMode:true})</script>
+</body></html>

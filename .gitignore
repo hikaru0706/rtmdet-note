@@ -1,0 +1,7 @@
+__pycache__/
+.firebase/
+*.log
+# 公開の学習済み重み（download.openmmlab.com から取り直せる、20 MB 超）
+tools/weights/
+# 元の写真（使うのは public/lab/cows.jpg に切り出したものだけ）
+tools/img/

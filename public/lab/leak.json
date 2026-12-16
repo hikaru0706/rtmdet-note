@@ -1,0 +1,126 @@
+{
+ "per_instance": [
+  {
+   "i": 0,
+   "own_px": 103,
+   "nocoord_px": 1482,
+   "own_on_others": 0,
+   "nocoord_on_others": 731,
+   "nocoord_on_self": 99
+  },
+  {
+   "i": 1,
+   "own_px": 103,
+   "nocoord_px": 1576,
+   "own_on_others": 0,
+   "nocoord_on_others": 737,
+   "nocoord_on_self": 100
+  },
+  {
+   "i": 2,
+   "own_px": 111,
+   "nocoord_px": 1236,
+   "own_on_others": 0,
+   "nocoord_on_others": 748,
+   "nocoord_on_self": 106
+  },
+  {
+   "i": 3,
+   "own_px": 68,
+   "nocoord_px": 1803,
+   "own_on_others": 0,
+   "nocoord_on_others": 736,
+   "nocoord_on_self": 68
+  },
+  {
+   "i": 4,
+   "own_px": 85,
+   "nocoord_px": 1555,
+   "own_on_others": 0,
+   "nocoord_on_others": 755,
+   "nocoord_on_self": 82
+  },
+  {
+   "i": 5,
+   "own_px": 70,
+   "nocoord_px": 1753,
+   "own_on_others": 0,
+   "nocoord_on_others": 750,
+   "nocoord_on_self": 65
+  },
+  {
+   "i": 6,
+   "own_px": 68,
+   "nocoord_px": 2370,
+   "own_on_others": 0,
+   "nocoord_on_others": 806,
+   "nocoord_on_self": 54
+  },
+  {
+   "i": 7,
+   "own_px": 60,
+   "nocoord_px": 1327,
+   "own_on_others": 0,
+   "nocoord_on_others": 763,
+   "nocoord_on_self": 56
+  },
+  {
+   "i": 8,
+   "own_px": 70,
+   "nocoord_px": 1455,
+   "own_on_others": 0,
+   "nocoord_on_others": 702,
+   "nocoord_on_self": 55
+  },
+  {
+   "i": 9,
+   "own_px": 49,
+   "nocoord_px": 2075,
+   "own_on_others": 0,
+   "nocoord_on_others": 777,
+   "nocoord_on_self": 44
+  },
+  {
+   "i": 10,
+   "own_px": 49,
+   "nocoord_px": 2368,
+   "own_on_others": 0,
+   "nocoord_on_others": 729,
+   "nocoord_on_self": 45
+  },
+  {
+   "i": 11,
+   "own_px": 72,
+   "nocoord_px": 1709,
+   "own_on_others": 0,
+   "nocoord_on_others": 722,
+   "nocoord_on_self": 62
+  },
+  {
+   "i": 12,
+   "own_px": 22,
+   "nocoord_px": 855,
+   "own_on_others": 0,
+   "nocoord_on_others": 288,
+   "nocoord_on_self": 10
+  },
+  {
+   "i": 13,
+   "own_px": 31,
+   "nocoord_px": 3709,
+   "own_on_others": 0,
+   "nocoord_on_others": 684,
+   "nocoord_on_self": 29
+  }
+ ],
+ "total": {
+  "own_px": 961,
+  "nocoord_px": 25273,
+  "own_on_others": 0,
+  "nocoord_on_others": 9928,
+  "nocoord_on_self": 875,
+  "own_frac_on_others": 0.0,
+  "nocoord_frac_on_others": 0.39283029319827484,
+  "n_inst_nocoord_hits_other": 14
+ }
+}

@@ -1,0 +1,150 @@
+<!--title: 構造：5×5 の depthwise 畳み込みと、BN だけ分けるヘッド-->
+<!--desc: RTMDet の構造を論文 3.1〜3.2 節と表 5 で読む。CSPNeXt の基本ブロック（3×3 → 5×5 depthwise → 1×1）、ブロックを減らして幅を増やす理由、backbone と neck の釣り合い、重みは共有して BN だけ段ごとに分けるヘッドと、BN を畳み込みに畳み込む式。tiny のパラメータの内訳を実測。-->
+<div class="hero">
+  <p class="eyebrow">§3.1–3.2 ・ 図 2・図 3 ・ 表 5</p>
+  <h1>構造：大きなカーネルと、BN だけ分けるヘッド</h1>
+  <p class="lead">RTMDet の構造は YOLO の系列とほとんど同じ骨組みです。違いは部品の選び方にあります。基本ブロックに 5×5 の depthwise 畳み込みを入れ、そのぶんブロックを減らし、ヘッドは重みを共有して BN だけを分けます。それぞれを、論文の表 5 の数字と式で確かめます。</p>
+</div>
+
+<nav class="toc"><strong>目次</strong><ol>
+  <li><a href="#parts">3 つの部品</a></li>
+  <li><a href="#large">なぜ 5×5 の depthwise か</a></li>
+  <li><a href="#width">なぜブロックを減らして幅を増やすか</a></li>
+  <li><a href="#neck">backbone と neck の釣り合い</a></li>
+  <li><a href="#head">なぜ BN だけ段ごとに分けるか</a></li>
+  <li><a href="#tiny">tiny の中身（実測）</a></li>
+</ol></nav>
+
+<article>
+<section id="parts">
+  <h2><span class="no">01</span>3 つの部品</h2>
+  <p class="src">論文 3.1 節・図 2</p>
+  <p>1 段型の検出器は、<b>backbone</b>（特徴を取り出す）・<b>neck</b>（大きさの違う特徴を混ぜる）・<b>head</b>（点ごとに答えを出す）に分けて考えます。</p>
+  <ul class="kp">
+    <li><b>backbone（CSPNeXt）</b>：stem（3×3 畳み込み 3 つ、最初の 1 つで 1/2）と 4 つの stage。各 stage は 3×3・stride 2 の畳み込みで 1/2 にしてから CSP 層を通します。最後の stage には SPP 層（5×5・9×9・13×13 の max pooling を並べて、元の特徴と連結する層）も入ります。1/8・1/16・1/32 の出力を C3・C4・C5 と呼びます。</li>
+    <li><b>neck（CSPNeXt-PAFPN）</b>：C5 から C3 へ上から下に混ぜ（FPN）、次に C3 から C5 へ下から上に混ぜ戻します（PANet）。部品は backbone と同じ CSP 層です。出力は P3・P4・P5。</li>
+    <li><b>head</b>：P3〜P5 の各点で、クラスの点数・箱（4 辺までの距離）・（インスタンス分割なら）マスク用の 169 個の数を出します。</li>
+  </ul>
+</section>
+
+<section id="large">
+  <h2><span class="q">問</span>なぜ 3×3 ではなく、5×5 の depthwise なのか</h2>
+  <p class="src">論文 3.2 節「Basic building block」・図 3(b)・表 5(a)</p>
+  <figure class="fig">
+    <svg viewBox="0 0 720 214" role="img" aria-label="CSP 層と基本ブロック">
+      <defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--ink)"/></marker></defs>
+      <text x="8" y="18" font-size="12" font-weight="700">CSP 層（1 つの stage の本体）</text>
+      <rect class="bx" x="8" y="70" width="58" height="36"/><text x="37" y="93" text-anchor="middle" font-size="11">入力 C</text>
+      <path class="ar" d="M66,80 L96,48"/><path class="ar" d="M66,96 L96,130"/>
+      <rect class="bx" x="98" y="30" width="78" height="34"/><text x="137" y="45" text-anchor="middle" font-size="10.5">1×1</text><text class="mono" x="137" y="58" text-anchor="middle" font-size="9.5">C → C/2</text>
+      <rect class="bx" x="98" y="114" width="78" height="34"/><text x="137" y="129" text-anchor="middle" font-size="10.5">1×1</text><text class="mono" x="137" y="142" text-anchor="middle" font-size="9.5">C → C/2</text>
+      <path class="ar" d="M176,47 L206,47"/>
+      <rect class="bxs" x="208" y="28" width="102" height="38"/><text x="259" y="45" text-anchor="middle" font-size="11" class="shu" font-weight="700">ブロック × n</text><text x="259" y="59" text-anchor="middle" font-size="9.5">（右の図）</text>
+      <path class="ar" d="M310,47 L340,80"/><path class="ar" d="M176,131 L340,96"/>
+      <rect class="bx" x="342" y="70" width="58" height="36"/><text x="371" y="92" text-anchor="middle" font-size="10.5">連結</text>
+      <path class="ar" d="M400,88 L414,88"/>
+      <rect class="bx" x="416" y="70" width="70" height="36"/><text x="451" y="86" text-anchor="middle" font-size="10">チャネル</text><text x="451" y="99" text-anchor="middle" font-size="10">注意</text>
+      <path class="ar" d="M486,88 L500,88"/>
+      <rect class="bx" x="502" y="70" width="52" height="36"/><text x="528" y="86" text-anchor="middle" font-size="10.5">1×1</text><text class="mono" x="528" y="99" text-anchor="middle" font-size="9">→ C</text>
+      <line x1="570" y1="16" x2="570" y2="200" style="stroke:var(--rule)"/>
+      <text x="584" y="18" font-size="12" font-weight="700">基本ブロック</text>
+      <rect class="bx" x="590" y="30" width="110" height="28"/><text x="645" y="49" text-anchor="middle" font-size="10.5">3×3 ・BN・SiLU</text>
+      <path class="ar" d="M645,58 L645,72"/>
+      <rect class="bxs" x="590" y="74" width="110" height="28"/><text x="645" y="93" text-anchor="middle" font-size="10.5" class="shu" font-weight="700">5×5 depthwise</text>
+      <path class="ar" d="M645,102 L645,116"/>
+      <rect class="bx" x="590" y="118" width="110" height="28"/><text x="645" y="137" text-anchor="middle" font-size="10.5">1×1 pointwise</text>
+      <path class="ar" d="M645,146 L645,166"/>
+      <circle cx="645" cy="176" r="9" class="bx"/><text x="645" y="181" text-anchor="middle" font-size="13">+</text>
+      <path class="ln" d="M590,24 L580,24 L580,176 L634,176"/>
+      <text x="584" y="198" font-size="9.5" style="fill:var(--muted)">左の線は残差。</text><text x="584" y="209" font-size="9.5" style="fill:var(--muted)">畳み込みごとに BN・SiLU</text>
+    </svg>
+    <figcaption><b>図 1</b>CSPNeXt の CSP 層と基本ブロック（mmdetection の <code>CSPLayer</code>・<code>CSPNeXtBlock</code> の順番どおり）。入力を半分ずつ 2 本に分け、片方だけブロックを通して、最後に連結する。</figcaption>
+  </figure>
+  <p>受容野（出力の 1 点が見ている入力の範囲）は、stride 1 の \(k\times k\) 畳み込みを \(n\) 回重ねると \(1+n(k-1)\) 画素の幅になります。5×5 なら 1 層で 4 画素ずつ、3×3 の 2 倍の速さで広がります。検出や分割は「周りを見て判断する」作業なので、受容野の広さが効きます。</p>
+  <p>問題は値段です。入力・出力 \(C\) チャネルの畳み込みのパラメータ数（＝1 画素あたりの積和の回数）は</p>
+  <div class="eq">$$\underbrace{k^2 C^2}_{\text{普通の }k\times k} \qquad \underbrace{k^2 C}_{\text{depthwise}} + \underbrace{C^2}_{\text{1×1 pointwise}}$$</div>
+  <p>depthwise はチャネルごとに別々に空間方向だけを混ぜ、チャネルを混ぜるのは 1×1 に任せます。\(C=96\) なら、普通の 3×3 は 82,944、普通の 5×5 は 230,400、5×5 の depthwise と 1×1 の組は 11,616 です。<b>5×5 の見える範囲を、普通の 5×5 の約 1/20 の値段で得られます。</b></p>
+  <div class="tablewrap"><table>
+    <caption>表 5(a) カーネルの大きさ（3×3 の畳み込みと組み合わせる depthwise の大きさ。L 相当のモデル）</caption>
+    <thead><tr><th>depthwise</th><th class="num">パラメータ</th><th class="num">GFLOPs</th><th class="num">時間</th><th class="num">AP</th></tr></thead>
+    <tr><td>3×3</td><td class="num">50.80M</td><td class="num">79.61</td><td class="num">2.10 ms</td><td class="num">50.0</td></tr>
+    <tr class="me"><td>5×5</td><td class="num">50.92M</td><td class="num">79.70</td><td class="num">2.11 ms</td><td class="num">50.9</td></tr>
+    <tr><td>7×7</td><td class="num">51.10M</td><td class="num">80.34</td><td class="num">2.73 ms</td><td class="num">51.1</td></tr>
+  </table></div>
+  <p>3×3 から 5×5 で AP が 0.9 上がり、時間はほぼ同じ。7×7 はさらに 0.2 上がりますが、時間が 3 割伸びます。FLOPs は 79.61G → 80.34G とほとんど変わらないのに時間が伸びるので、<b>FLOPs だけでは速さが決まらない</b>ことも読み取れます。</p>
+  <aside class="side"><b>注</b>depthwise はチャネルを混ぜないぶん、読み書きするデータの量に比べて計算が少ない層です。GPU では計算より読み書きで時間が決まりやすい、というのは一般的な傾向で、この表だけから原因は決められません。</aside>
+  <h3>再パラメータ化（RepConv）をやめた理由</h3>
+  <p>YOLOv6・YOLOv7・PP-YOLOE は、学習中は 3×3＋1×1＋恒等の枝を並べ、推論では 1 つの 3×3 にまとめる「再パラメータ化」を使います（図 3(c)(d)）。論文は、これが学習を遅くし、メモリを増やし、低いビットに量子化したときの誤差を大きくする（専用の最適化や量子化を意識した学習が要る）と指摘し、大きなカーネルの depthwise の方が単純で、学習の費用も量子化の誤差も小さいとしています。</p>
+</section>
+
+<section id="width">
+  <h2><span class="q">問</span>なぜブロックを減らして、幅を増やすのか</h2>
+  <p class="src">論文 3.2 節「Balance of model width and depth」・表 5(b)</p>
+  <p>depthwise と pointwise に分けると、1 ブロックの層の数が増えます。層は前の層が終わらないと始められないので、<b>深さはそのまま時間に積み上がります</b>。一方、幅（チャネル数）を増やした分は、同じ層の中で並列に計算できます。そこで論文は、stage ごとのブロック数を 3-9-9-3 から 3-6-6-3 に減らし、幅を少し増やしました。</p>
+  <div class="tablewrap"><table>
+    <caption>表 5(b) ブロックの数（L 相当のモデル）</caption>
+    <thead><tr><th>ブロック数</th><th class="num">パラメータ</th><th class="num">GFLOPs</th><th class="num">時間</th><th class="num">AP</th></tr></thead>
+    <tr><td>3-9-9-3</td><td class="num">53.40M</td><td class="num">86.28</td><td class="num">2.60 ms</td><td class="num">51.4</td></tr>
+    <tr><td>3-6-6-3</td><td class="num">50.92M</td><td class="num">79.70</td><td class="num">2.11 ms</td><td class="num">50.9</td></tr>
+    <tr class="me"><td>3-6-6-3＋チャネル注意</td><td class="num">52.30M</td><td class="num">79.90</td><td class="num">2.40 ms</td><td class="num">51.3</td></tr>
+  </table></div>
+  <p>ブロックを減らすと時間は 2 割減り、AP は 0.5 下がります。その分を<b>各 stage の最後のチャネル注意（channel attention）</b>で取り戻します。9 ブロックの版と比べて AP は 0.1 低いだけで、時間は 7% 短くなります。</p>
+  <p>チャネル注意は、画像全体の平均からチャネルごとの重みを作ってかける仕組みです（mmdetection の <code>ChannelAttention</code>）。</p>
+  <div class="eq">$$y = x \odot \sigma_h\!\big(W\,\mathrm{GAP}(x) + b\big), \qquad \sigma_h(t) = \min\!\big(\max(\tfrac{t+3}{6},\,0),\,1\big)$$</div>
+  <p>\(\mathrm{GAP}\) はチャネルごとの全体平均、\(W\) は \(C\times C\) の 1×1 畳み込み、\(\sigma_h\) は hard sigmoid です。SE（Squeeze-and-Excitation）の 2 層を 1 層にした形です。<b>重みが入力の画像ごとに変わるので、これも小さな「動的」な仕組みです</b>（<a href="/doteki#family">動的畳み込みの仲間</a>）。</p>
+</section>
+
+<section id="neck">
+  <h2><span class="no">04</span>backbone と neck の釣り合い</h2>
+  <p class="src">論文 3.2 節「Balance of backbone and neck」・表 5(c)</p>
+  <p>大きさの違う物体を見つけるには、neck で段どうしの特徴をよく混ぜることが大切です。論文は backbone を重くする代わりに、neck のブロックの膨らませ方（expansion ratio）を大きくして、<b>backbone と neck のパラメータを同じくらい</b>にしました。</p>
+  <div class="tablewrap"><table>
+    <caption>表 5(c) backbone と neck の割合（パラメータに占める割合）</caption>
+    <thead><tr><th>大きさ</th><th class="num">backbone</th><th class="num">neck</th><th class="num">パラメータ</th><th class="num">時間</th><th class="num">AP</th></tr></thead>
+    <tr class="me"><td>small</td><td class="num">47%</td><td class="num">45%</td><td class="num">8.54M</td><td class="num">1.21 ms</td><td class="num">43.9</td></tr>
+    <tr><td>small</td><td class="num">63%</td><td class="num">29%</td><td class="num">9.01M</td><td class="num">1.37 ms</td><td class="num">43.7</td></tr>
+    <tr class="me"><td>large</td><td class="num">47%</td><td class="num">45%</td><td class="num">50.92M</td><td class="num">2.11 ms</td><td class="num">50.9</td></tr>
+    <tr><td>large</td><td class="num">63%</td><td class="num">29%</td><td class="num">57.43M</td><td class="num">2.57 ms</td><td class="num">51.0</td></tr>
+  </table></div>
+  <p>backbone に寄せた版は、large ではパラメータが 13% 多く時間が 2 割長いのに、AP は 0.1 しか上がりません。手元で検出だけの RTMDet-tiny を数えると、backbone 2.35M（48.0%）・neck 2.19M（44.7%）・head 0.36M（7.3%）で、tiny もこの釣り合いになっています。</p>
+</section>
+
+<section id="head">
+  <h2><span class="q">問</span>なぜ重みは共有して、BN だけ段ごとに分けるのか</h2>
+  <p class="src">論文 3.2 節「Shared detection head」・表 5(d)</p>
+  <p>ヘッドは P3・P4・P5 のそれぞれに同じ形の畳み込みを当てます。tiny では、分類の枝が「3×3 畳み込み（96 チャネル）・BN・SiLU」を 2 回、そのあと 1×1 で 80 クラスの点数、箱の枝は 1×1 で 4 つの距離です。段ごとに全部別の重みにするか、全部共有するか、その間か、を比べたのが表 5(d) です。</p>
+  <div class="tablewrap"><table>
+    <caption>表 5(d) 検出ヘッドの共有のしかた</caption>
+    <thead><tr><th>ヘッド</th><th class="num">パラメータ</th><th class="num">GFLOPs</th><th class="num">時間</th><th class="num">AP</th></tr></thead>
+    <tr><td>全部共有（BN も）</td><td class="num">52.32M</td><td class="num">80.23</td><td class="num">2.44 ms</td><td class="num">48.0</td></tr>
+    <tr><td>全部別</td><td class="num">57.03M</td><td class="num">80.23</td><td class="num">2.44 ms</td><td class="num">51.2</td></tr>
+    <tr class="me"><td>重みは共有、BN だけ別</td><td class="num">52.32M</td><td class="num">80.23</td><td class="num">2.44 ms</td><td class="num">51.3</td></tr>
+  </table></div>
+  <p>BN（バッチ正規化）は、学習中に覚えた平均 \(\mu\) と分散 \(\sigma^2\) で特徴をそろえる層です。</p>
+  <div class="eq">$$\mathrm{BN}_\ell(x) = \gamma_\ell\,\frac{x-\mu_\ell}{\sqrt{\sigma_\ell^2+\varepsilon}} + \beta_\ell \qquad (\ell = 3, 4, 5)$$</div>
+  <p>P3 と P5 では見ている範囲も混ざり方も違うので、同じ畳み込みを通した後の値の平均と分散が段ごとに違います。BN まで共有すると、\(\mu, \sigma\) が 3 段の混ざった値になり、どの段にも合いません。表の「全部共有」が 3 AP 以上低いのはこのためだと論文は説明しています。<b>統計だけを段ごとに持てば、重みは 3 段で共有したまま、段ごとのずれを直せます。</b></p>
+  <h3>推論では、分けても速さは同じ</h3>
+  <p>推論では \(\mu_\ell, \sigma_\ell\) は定数なので、BN は直前の畳み込み（重み \(W\)、バイアス \(b\)）に畳み込めます。</p>
+  <div class="eq">$$W'_\ell = \mathrm{diag}\!\Big(\frac{\gamma_\ell}{\sqrt{\sigma_\ell^2+\varepsilon}}\Big)\,W, \qquad b'_\ell = \frac{\gamma_\ell\,(b-\mu_\ell)}{\sqrt{\sigma_\ell^2+\varepsilon}} + \beta_\ell$$</div>
+  <p>つまり推論のときは「段ごとに別の畳み込み」になりますが、その違いは<b>出力チャネルごとの倍率とずれだけ</b>です。計算の量は全部共有と同じです（表 5(d) の GFLOPs と時間が 3 行とも同じ）。学習のときは、3 段ぶんの点が同じ重み \(W\) を鍛えるので、パラメータが少なく、データを無駄なく使えます。論文が BN を選んだ理由もここで、Group Normalization のように推論で毎回統計を計算する層と違い、学習で決めた統計をそのまま使えるので速い、と書いています。</p>
+  <div class="note"><b>実装では</b>インスタンス分割のヘッド <code>RTMDetInsSepBNHead</code>（mmdetection 3.3.0）では、箱の枝の畳み込みの列が分類の枝と<b>同じもの</b>になっています（<code>self.reg_convs.append(cls_convs)</code>）。分類と箱は 2 層の畳み込みを BN ごと共有し、カーネルの枝は段ごとに別の重みです。検出だけの <code>RTMDetSepBNHead</code> は箱の枝が別です。推論で同じ計算を 2 回していることは <a href="/suiron#dup">推論と実装</a> で測ります。</div>
+</section>
+
+<section id="tiny">
+  <h2><span class="no">06</span>tiny の中身（実測）</h2>
+  <p class="src">mmdetection 3.3.0 の rtmdet-ins_tiny の設定から作ったモデルを、手元で数えた値</p>
+  <p>tiny は L を基準に、幅を 0.375 倍、深さを 0.167 倍にしたものです。チャネルは C3・C4・C5 が 96・192・384、各 stage のブロックは 1 つ（3-6-6-3 に 0.167 をかけて丸めると全部 1）、neck の出力とヘッドの中間は 96 チャネルです。</p>
+  <div class="tablewrap"><table>
+    <caption>RTMDet-Ins-tiny のパラメータ（共有された重みは 1 回だけ数える）</caption>
+    <thead><tr><th>部分</th><th class="num">パラメータ</th><th>中身</th></tr></thead>
+    <tr><td>backbone</td><td class="num">2,348,700</td><td>stem・4 stage（各 1 ブロック＋チャネル注意）・SPP</td></tr>
+    <tr><td>neck</td><td class="num">2,188,944</td><td>PAFPN、出力 96 チャネル × 3 段</td></tr>
+    <tr><td>head：分類・箱の 2 層</td><td class="num">167,040</td><td>3×3 畳み込み 2 層を 3 段で共有、BN は段ごと</td></tr>
+    <tr><td>head：カーネルの 2 層</td><td class="num">498,816</td><td>3×3 畳み込み 2 層 × 3 段（共有しない）</td></tr>
+    <tr><td>head：マスク特徴ヘッド</td><td class="num">361,064</td><td>3 段を混ぜる 1×1、3×3 × 4 層、8 チャネルへの 1×1</td></tr>
+    <tr><td>head：最後の 1×1</td><td class="num">73,623</td><td>分類 23,280 ・箱 1,164 ・カーネル 49,179（3 段分）</td></tr>
+    <tr class="me"><td>合計</td><td class="num">5,638,187</td><td>論文の表 3 は 5.6M</td></tr>
+  </table></div>
+  <p>同じ方法で数えた検出だけの RTMDet-tiny は 4,896,168 なので、インスタンス分割で増えたのは差し引き 74 万（15%）です。カーネルを作る 2 層（3 段で 50 万）・その 1×1（5 万）・マスク特徴ヘッド（36 万）が増え、箱の枝の 2 層（16.7 万）が分類と共有になって減った差です。<b>動的畳み込みそのものにはパラメータがありません</b>。重みは毎回カーネルの枝が作るからです。</p>
+</section>
+</article>

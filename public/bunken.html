@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>読む順と文献：RTMDet の前に読む論文と、動的畳み込みの系譜｜RTMDet を読む</title>
+<meta name="description" content="RTMDet を理解するために読む論文の順番。FCOS・ATSS・GFL・OTA・YOLOX の検出の流れ、Mask R-CNN・YOLACT・CondInst・SOLOv2・K-Net のインスタンス分割の流れ、Dynamic Filter Networks から CondConv までの動的畳み込みの系譜、構造と学習の文献を、arXiv の番号つきで。">
+<link rel="canonical" href="https://rtmdet-note.web.app/bunken">
+<meta property="og:title" content="読む順と文献：RTMDet の前に読む論文と、動的畳み込みの系譜｜RTMDet を読む">
+<meta property="og:description" content="RTMDet を理解するために読む論文の順番。FCOS・ATSS・GFL・OTA・YOLOX の検出の流れ、Mask R-CNN・YOLACT・CondInst・SOLOv2・K-Net のインスタンス分割の流れ、Dynamic Filter Networks から CondConv までの動的畳み込みの系譜、構造と学習の文献を、arXiv の番号つきで。">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://rtmdet-note.web.app/bunken">
+<meta property="og:image" content="https://rtmdet-note.web.app/og.png">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=BIZ+UDPGothic:wght@400;700&family=BIZ+UDPMincho:wght@400;700&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.19.0/katex.min.css">
+<script defer src="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.19.0/katex.min.js"></script>
+<script defer src="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.19.0/contrib/auto-render.min.js" onload="renderMathInElement(document.body,{delimiters:[{left:'$$',right:'$$',display:true},{left:'\\(',right:'\\)',display:false}],throwOnError:false,macros:{'\\R':'\\mathbb{R}','\\relu':'\\operatorname{ReLU}','\\IoU':'\\mathrm{IoU}','\\CE':'\\operatorname{CE}'}})"></script>
+<link rel="stylesheet" href="/style.css">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="google-site-verification" content="Vni--_pF_s9ADA-xtSbt_DIjOcew5CdUhflgkWiizew">
+<meta property="og:site_name" content="RTMDet を読む">
+<meta property="og:locale" content="ja_JP">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "WebPage", "name": "読む順と文献：RTMDet の前に読む論文と、動的畳み込みの系譜｜RTMDet を読む", "url": "https://rtmdet-note.web.app/bunken", "inLanguage": "ja", "isPartOf": {"@type": "WebSite", "name": "RTMDet を読む", "url": "https://rtmdet-note.web.app/"}, "description": "RTMDet を理解するために読む論文の順番。FCOS・ATSS・GFL・OTA・YOLOX の検出の流れ、Mask R-CNN・YOLACT・CondInst・SOLOv2・K-Net のインスタンス分割の流れ、Dynamic Filter Networks から CondConv までの動的畳み込みの系譜、構造と学習の文献を、arXiv の番号つきで。"}</script>
+</head>
+<body>
+<header class="site"><div class="wrap"><a class="logo" href="/">RTMDet を読む<span>実時間の検出とインスタンス分割を、式と実装と実測で</span></a><nav><a href="/">トップ</a><a href="/kouzou">構造</a><a href="/wariate">割り当て</a><a href="/doteki">動的畳み込み</a><a href="/jikken">実験</a><a href="/kunren">学習</a><a href="/suiron">推論</a><a href="/bunken" aria-current="page">文献</a></nav></div></header>
+<main class="wrap">
+<div class="hero">
+  <p class="eyebrow">文献</p>
+  <h1>読む順と文献</h1>
+  <p class="lead">RTMDet の論文は短く、多くの工夫を先行研究の上に一言で積んでいます。そのため、何を前提にしているかを知っておくと読みやすくなります。ここでは、どの順に読むと RTMDet の一文一文の意味が分かるかを並べます。番号はすべて arXiv のものです。</p>
+</div>
+
+<nav class="toc"><strong>目次</strong><ol>
+  <li><a href="#order">おすすめの順番</a></li>
+  <li><a href="#det">検出の流れ</a></li>
+  <li><a href="#ins">インスタンス分割の流れ</a></li>
+  <li><a href="#dyn">動的畳み込みの系譜</a></li>
+  <li><a href="#arch">構造</a></li>
+  <li><a href="#train">学習と損失</a></li>
+  <li><a href="#code">実装</a></li>
+</ol></nav>
+
+<article>
+<section id="order">
+  <h2><span class="no">01</span>おすすめの順番</h2>
+  <ol class="kp">
+    <li><b>FCOS</b>：アンカーを使わず、点ごとに「4 辺までの距離」を出す検出。RTMDet の頭の形（点・stride・距離）はここから。</li>
+    <li><b>GFL</b>：分類の点数に IoU を混ぜる Quality Focal Loss。RTMDet の損失と、割り当てのソフトラベルのもと。</li>
+    <li><b>YOLOX</b>：SimOTA、Mosaic・MixUp、最後に増強を切る学習。RTMDet が「ここから何を変えたか」で書かれている出発点。</li>
+    <li><b>RTMDet</b>（本題）。</li>
+    <li><b>CondInst</b>：RTMDet-Ins のマスクの枝はほぼこの方式。「なぜ動的畳み込みか」は RTMDet の論文ではなく、こちらに書いてある。</li>
+  </ol>
+  <p>余裕があれば、ATSS（割り当てが大事だと示した）と OTA（割り当てを最適輸送で解く）を 2 と 3 の間に挟むと、ラベル割り当ての流れがつながります。</p>
+</section>
+
+<section id="det">
+  <h2><span class="no">02</span>検出の流れ</h2>
+  <ul class="refs">
+    <li>Tian, Shen, Chen, He. <b>FCOS: Fully Convolutional One-Stage Object Detection</b>. ICCV 2019. <a href="https://arxiv.org/abs/1904.01355">arXiv:1904.01355</a><span class="why2">点ごとの距離の回帰、段ごとに担当する大きさ、center-ness。</span></li>
+    <li>Zhang, Chi, Yao, Lei, Li. <b>Bridging the Gap Between Anchor-based and Anchor-free Detection via Adaptive Training Sample Selection</b>（ATSS）. CVPR 2020. <a href="https://arxiv.org/abs/1912.02424">arXiv:1912.02424</a><span class="why2">アンカーの有無より、正例の選び方が性能を決めると示した。表 6(b) の比較相手。</span></li>
+    <li>Li ほか. <b>Generalized Focal Loss</b>（GFL）. NeurIPS 2020. <a href="https://arxiv.org/abs/2006.04388">arXiv:2006.04388</a><span class="why2">IoU を分類の目標にする QFL。式 (2) の発想のもと。</span></li>
+    <li>Ge, Liu, Li, Yoshie, Sun. <b>OTA: Optimal Transport Assignment for Object Detection</b>. CVPR 2021. <a href="https://arxiv.org/abs/2103.14259">arXiv:2103.14259</a><span class="why2">割り当てを最適輸送の問題として、予測の良さで解く。動的な割り当ての始まり。</span></li>
+    <li>Ge, Liu, Wang, Li, Sun. <b>YOLOX: Exceeding YOLO Series in 2021</b>. <a href="https://arxiv.org/abs/2107.08430">arXiv:2107.08430</a><span class="why2">SimOTA（OTA の近似）、分類と回帰を分けた頭、Mosaic・MixUp。</span></li>
+    <li>Lyu, Zhang, Huang, Zhou, Wang, Liu, Zhang, Chen. <b>RTMDet: An Empirical Study of Designing Real-Time Object Detectors</b>. <a href="https://arxiv.org/abs/2212.07784">arXiv:2212.07784</a><span class="why2">本題。</span></li>
+  </ul>
+</section>
+
+<section id="ins">
+  <h2><span class="no">03</span>インスタンス分割の流れ</h2>
+  <ul class="refs">
+    <li>He, Gkioxari, Dollár, Girshick. <b>Mask R-CNN</b>. ICCV 2017. <a href="https://arxiv.org/abs/1703.06870">arXiv:1703.06870</a><span class="why2">箱で切り抜いて、固定の FCN でマスク。比べる基準。</span></li>
+    <li>Bolya, Zhou, Xiao, Lee. <b>YOLACT: Real-time Instance Segmentation</b>. ICCV 2019. <a href="https://arxiv.org/abs/1904.02689">arXiv:1904.02689</a><span class="why2">共通の原型を物体ごとの係数で混ぜる。1 層の動的 1×1 畳み込みと見られる。</span></li>
+    <li>Tian, Shen, Chen. <b>Conditional Convolutions for Instance Segmentation</b>（CondInst）. ECCV 2020. <a href="https://arxiv.org/abs/2003.05664">arXiv:2003.05664</a><span class="why2">物体ごとに 3 層の重みを作り、相対座標を足す。RTMDet-Ins のマスクの枝の直接のもと。表 1〜4 が「なぜ」の根拠。</span></li>
+    <li>Wang, Zhang, Kong, Li, Shen. <b>SOLOv2: Dynamic and Fast Instance Segmentation</b>. NeurIPS 2020. <a href="https://arxiv.org/abs/2003.10152">arXiv:2003.10152</a><span class="why2">格子のセルごとにカーネルを作る、同じ時期の動的な方式。</span></li>
+    <li>Zhang, Pang, Chen, Loy. <b>K-Net: Towards Unified Image Segmentation</b>. NeurIPS 2021. <a href="https://arxiv.org/abs/2106.14855">arXiv:2106.14855</a><span class="why2">カーネルを繰り返し更新して、意味的分割とインスタンス分割を同じ形で。</span></li>
+  </ul>
+</section>
+
+<section id="dyn">
+  <h2><span class="no">04</span>動的畳み込みの系譜</h2>
+  <ul class="refs">
+    <li>De Brabandere, Jia, Tuytelaars, Van Gool. <b>Dynamic Filter Networks</b>. NeurIPS 2016. <a href="https://arxiv.org/abs/1605.09673">arXiv:1605.09673</a><span class="why2">入力からフィルタを作るネットワーク。名前の始まり。</span></li>
+    <li>Ha, Dai, Le. <b>HyperNetworks</b>. ICLR 2017. <a href="https://arxiv.org/abs/1609.09106">arXiv:1609.09106</a><span class="why2">ネットワークの重みを別のネットワークが作る。</span></li>
+    <li>Hu, Shen, Albanie, Sun, Wu. <b>Squeeze-and-Excitation Networks</b>. CVPR 2018. <a href="https://arxiv.org/abs/1709.01507">arXiv:1709.01507</a><span class="why2">チャネルの倍率だけを入力で変える。RTMDet の backbone のチャネル注意。</span></li>
+    <li>Dai ほか. <b>Deformable Convolutional Networks</b>. ICCV 2017. <a href="https://arxiv.org/abs/1703.06211">arXiv:1703.06211</a><span class="why2">重みではなく、見る場所を入力で変える。</span></li>
+    <li>Yang, Bender, Le, Ngiam. <b>CondConv: Conditionally Parameterized Convolutions for Efficient Inference</b>. NeurIPS 2019. <a href="https://arxiv.org/abs/1904.04971">arXiv:1904.04971</a><span class="why2">いくつかの重みを入力ごとの割合で混ぜる。</span></li>
+    <li>Chen ほか. <b>Dynamic Convolution: Attention over Convolution Kernels</b>. CVPR 2020. <a href="https://arxiv.org/abs/1912.03458">arXiv:1912.03458</a><span class="why2">CondConv と同じく混ぜる方式を、軽いネットワークで。</span></li>
+  </ul>
+</section>
+
+<section id="arch">
+  <h2><span class="no">05</span>構造</h2>
+  <ul class="refs">
+    <li>Wang ほか. <b>CSPNet: A New Backbone that can Enhance Learning Capability of CNN</b>. CVPRW 2020. <a href="https://arxiv.org/abs/1911.11929">arXiv:1911.11929</a><span class="why2">チャネルを 2 つに分けて片方だけ重い計算に通す。CSPNeXt の骨組み。</span></li>
+    <li>Liu, Qi, Qin, Shi, Jia. <b>Path Aggregation Network for Instance Segmentation</b>（PANet）. CVPR 2018. <a href="https://arxiv.org/abs/1803.01534">arXiv:1803.01534</a><span class="why2">上から下と下から上の 2 方向で特徴を混ぜる neck。</span></li>
+    <li>Howard ほか. <b>MobileNets</b>. <a href="https://arxiv.org/abs/1704.04861">arXiv:1704.04861</a><span class="why2">depthwise と 1×1 に分けた畳み込み。</span></li>
+    <li>Liu ほか. <b>A ConvNet for the 2020s</b>（ConvNeXt）. CVPR 2022. <a href="https://arxiv.org/abs/2201.03545">arXiv:2201.03545</a><span class="why2">大きなカーネルの depthwise を使う CNN。</span></li>
+    <li>Ding ほか. <b>Scaling Up Your Kernels to 31×31</b>（RepLKNet）. CVPR 2022. <a href="https://arxiv.org/abs/2203.06717">arXiv:2203.06717</a><span class="why2">大きなカーネルで受容野を広げる。表 5(a) の背景。</span></li>
+  </ul>
+</section>
+
+<section id="train">
+  <h2><span class="no">06</span>学習と損失</h2>
+  <ul class="refs">
+    <li>Rezatofighi ほか. <b>Generalized Intersection over Union</b>. CVPR 2019. <a href="https://arxiv.org/abs/1902.09630">arXiv:1902.09630</a><span class="why2">箱の損失。</span></li>
+    <li>Milletari, Navab, Ahmadi. <b>V-Net</b>. 3DV 2016. <a href="https://arxiv.org/abs/1606.04797">arXiv:1606.04797</a><span class="why2">Dice 損失の形（分母が 2 乗の和）。</span></li>
+    <li>Ghiasi ほか. <b>Simple Copy-Paste is a Strong Data Augmentation Method for Instance Segmentation</b>. CVPR 2021. <a href="https://arxiv.org/abs/2012.07177">arXiv:2012.07177</a><span class="why2">LSJ（大きく拡大縮小して切り抜く）。</span></li>
+    <li>He ほか. <b>Bag of Tricks for Image Classification with Convolutional Neural Networks</b>. CVPR 2019. <a href="https://arxiv.org/abs/1812.01187">arXiv:1812.01187</a><span class="why2">バイアスに重み減衰をかけない、など。表 8 の根拠。</span></li>
+    <li>Wightman, Touvron, Jégou. <b>ResNet strikes back: An improved training procedure in timm</b>. <a href="https://arxiv.org/abs/2110.00476">arXiv:2110.00476</a><span class="why2">backbone の事前学習の仕方（RSB）。</span></li>
+  </ul>
+</section>
+
+<section id="code">
+  <h2><span class="no">07</span>実装</h2>
+  <ul class="refs">
+    <li><b>mmdetection</b>（OpenMMLab、Apache License 2.0）<a href="https://github.com/open-mmlab/mmdetection">github.com/open-mmlab/mmdetection</a><span class="why2">このサイトは 3.3.0 を読んでいます。<code>configs/rtmdet/</code> に設定、<code>mmdet/models/dense_heads/rtmdet_ins_head.py</code> に頭、<code>mmdet/models/task_modules/assigners/dynamic_soft_label_assigner.py</code> に割り当て。</span></li>
+    <li><b>RTMDet の設定と学習済みの重み</b> <a href="https://github.com/open-mmlab/mmdetection/tree/main/configs/rtmdet">configs/rtmdet</a><span class="why2">tiny から x まで、検出・インスタンス分割・回転箱の重みの一覧。</span></li>
+  </ul>
+</section>
+</article>
+
+<nav class="pager"><a href="/suiron"><small>← 前へ</small>推論と実装</a></nav>
+</main>
+<footer><div class="wrap">RTMDet を読む ・ 論文は Lyu ほか「RTMDet: An Empirical Study of Designing Real-Time Object Detectors」（<a href="https://arxiv.org/abs/2212.07784">arXiv:2212.07784</a> v2）。実装は mmdetection 3.3.0、実測は RTX 5070 と PyTorch 2.10 で行いました。論文の数字と、ここで測った数字は分けて書いています。<br>牛の写真：「Cattle in a Pasture」Alabama Extension（ACES・Justin Miller）、CC0 1.0、Wikimedia Commons。<br>関連：<a href="https://manabi-no-note.web.app/sentan/">先端技術ノート</a>（画像認識・LLM・GPU を論文の数式で）・<a href="https://kalman-note.web.app/">カルマンフィルタ・ノート</a></div></footer>
+<nav class="sister-sites" aria-label="姉妹サイト" style="clear:both;max-width:60rem;margin:2.5rem auto 1rem;padding:0 16px;font-size:13px;line-height:2;text-align:center;opacity:.75"><span style="margin-right:.4em">姉妹サイト：</span><a href="https://manabi-no-note.web.app/" style="color:inherit;margin:0 .6em;white-space:nowrap">学びのノート（AI・暗号・哲学・英語・数学）</a> <a href="https://ai-mure.web.app/" style="color:inherit;margin:0 .6em;white-space:nowrap">AIを群れで回す（Claude Code の力を引き出す設計図）</a> <a href="https://zaiya-ronbun.web.app/" style="color:inherit;margin:0 .6em;white-space:nowrap">在野で論文を書く（大学に行かずに書きやすい分野と投稿先）</a> <a href="https://hakase-cs.web.app/" style="color:inherit;margin:0 .6em;white-space:nowrap">社会人博士 CS 分野くらべ（34 分野の研究の難しさ）</a> <a href="https://kalman-note.web.app/" style="color:inherit;margin:0 .6em;white-space:nowrap">カルマンフィルタ・ノート（数式で導く状態推定）</a> <a href="https://ie-gpu.web.app/" style="color:inherit;margin:0 .6em;white-space:nowrap">GPU を家のサーバーにする（アプリのアイデアと家でやる理由）</a> <a href="https://api-zukan.web.app/" style="color:inherit;margin:0 .6em;white-space:nowrap">API ずかん（無料で使える Web API）</a> <a href="https://fukuoka-tsudoi.web.app/" style="color:inherit;margin:0 .6em;white-space:nowrap">福岡のつどい（勉強会・読書会・集まり）</a> <a href="https://seiho-kenzen.web.app/" style="color:inherit;margin:0 .6em;white-space:nowrap">生保の健全性くらべ（ソルベンシー・マージン比率・基礎利益）</a> <a href="https://bunka-shihon.web.app/" style="color:inherit;margin:0 .6em;white-space:nowrap">都道府県の文化資本くらべ（学歴・施設・ふるまいの統計）</a> <a href="https://shichoson-ranking.web.app/" style="color:inherit;margin:0 .6em;white-space:nowrap">市区町村ランキング（所得・平均年齢・人口）</a> <a href="https://bijutsukan-tanoshimu.web.app/" style="color:inherit;margin:0 .6em;white-space:nowrap">美術館を徹底的に楽しむ（見方の技・研究・全国の美術館）</a></nav><script async src="https://unei-dash.web.app/pv.js" data-site="rtmdet-note"></script>
+</body>
+</html>

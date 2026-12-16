@@ -1,0 +1,269 @@
+{
+ "params": {
+  "ins_total": 5638187,
+  "det_total": 4896168,
+  "backbone": 2348700,
+  "neck": 2188944,
+  "head": 1100543,
+  "cls_tower": 167040,
+  "reg_tower_extra": 0,
+  "kernel_tower": 498816,
+  "rtm_cls": 23280,
+  "rtm_reg": 1164,
+  "rtm_kernel": 49179,
+  "mask_feat_head": 361064,
+  "num_gen_params": 169,
+  "weight_nums": [
+   80,
+   64,
+   8
+  ],
+  "bias_nums": [
+   8,
+   8,
+   1
+  ],
+  "det_head": 358524,
+  "ins_over_det": 0.15155096802233903
+ },
+ "sharing": {
+  "reg_convs_is_cls_convs": [
+   true,
+   true,
+   true
+  ],
+  "cls_conv_weight_shared_across_levels": [
+   true,
+   true,
+   true
+  ],
+  "cls_bn_shared_across_levels": [
+   true,
+   false,
+   false
+  ],
+  "kernel_conv_shared_across_levels": [
+   true,
+   false,
+   false
+  ],
+  "det_reg_convs_is_cls_convs": [
+   false,
+   false,
+   false
+  ],
+  "stacked_convs": 2,
+  "feat_channels": 96,
+  "test_cfg": {
+   "nms_pre": 1000,
+   "min_bbox_size": 0,
+   "score_thr": 0.05,
+   "nms": {
+    "type": "nms",
+    "iou_threshold": 0.6
+   },
+   "max_per_img": 100,
+   "mask_thr_binary": 0.5
+  }
+ },
+ "shapes": {
+  "backbone": [
+   [
+    1,
+    96,
+    80,
+    80
+   ],
+   [
+    1,
+    192,
+    40,
+    40
+   ],
+   [
+    1,
+    384,
+    20,
+    20
+   ]
+  ],
+  "neck": [
+   [
+    1,
+    96,
+    80,
+    80
+   ],
+   [
+    1,
+    96,
+    40,
+    40
+   ],
+   [
+    1,
+    96,
+    20,
+    20
+   ]
+  ],
+  "cls": [
+   [
+    1,
+    80,
+    80,
+    80
+   ],
+   [
+    1,
+    80,
+    40,
+    40
+   ],
+   [
+    1,
+    80,
+    20,
+    20
+   ]
+  ],
+  "reg": [
+   [
+    1,
+    4,
+    80,
+    80
+   ],
+   [
+    1,
+    4,
+    40,
+    40
+   ],
+   [
+    1,
+    4,
+    20,
+    20
+   ]
+  ],
+  "kernel": [
+   [
+    1,
+    169,
+    80,
+    80
+   ],
+   [
+    1,
+    169,
+    40,
+    40
+   ],
+   [
+    1,
+    169,
+    20,
+    20
+   ]
+  ],
+  "mask_feat": [
+   1,
+   8,
+   80,
+   80
+  ],
+  "num_priors": 8400
+ },
+ "blocks": {
+  "stage1": null,
+  "stage2": null,
+  "stage3": null,
+  "stage4": null
+ },
+ "backbone_stage_modules": {
+  "stem": [
+   "ConvModule",
+   "ConvModule",
+   "ConvModule"
+  ],
+  "stage1": [
+   "ConvModule",
+   "CSPLayer"
+  ],
+  "stage2": [
+   "ConvModule",
+   "CSPLayer"
+  ],
+  "stage3": [
+   "ConvModule",
+   "CSPLayer"
+  ],
+  "stage4": [
+   "ConvModule",
+   "SPPBottleneck",
+   "CSPLayer"
+  ]
+ },
+ "block_example": "CSPNeXtBlock(\n  (conv1): ConvModule(\n    (conv): Conv2d(48, 48, kernel_size=(3, 3), stride=(1, 1), padding=(1, 1), bias=False)\n    (bn): SyncBatchNorm(48, eps=1e-05, momentum=0.1, affine=True, track_running_stats=True)\n    (activate): SiLU(inplace=True)\n  )\n  (conv2): DepthwiseSeparableConvModule(\n    (depthwise_conv): ConvModule(\n      (conv): Conv2d(48, 48, kernel_size=(5, 5), stride=(1, 1), padding=(2, 2), groups=48, bias=False)\n      (bn): SyncBatchNorm(48, eps=1e-05, momentum=0.1, affine=True, track_running_stats=True)\n      (activate): SiLU(inplace=True)\n    )\n    (pointwise_conv): ConvModule(\n      (conv): Conv2d(48, 48, kernel_size=(1, 1), stride=(1, 1), bias=False)\n      (bn): SyncBatchNorm(48, eps=1e-05, momentum=0.1, affine=True, track_running_stats=True)\n      (activate): SiLU(inplace=True)\n    )\n  )\n)",
+ "dynconv": {
+  "macs_per_pixel": 152,
+  "pixels": 6400,
+  "macs_per_instance": 972800,
+  "macs_100": 97280000
+ },
+ "einsum_vs_grouped_maxabs": 4.470348358154297e-08,
+ "gpu": {
+  "backbone_ms": 2.221808075904846,
+  "neck_ms": 1.689631998538971,
+  "head_ms": 1.5053279995918274,
+  "head_dedup_ms": 1.139743983745575,
+  "mask_feat_head_ms": 0.40294399857521057,
+  "all_fp32_ms": 5.619375944137573,
+  "all_fp16_ms": 6.336160182952881,
+  "head_fp16_ms": 1.9341599941253662,
+  "head_dedup_fp16_ms": 1.4596160054206848,
+  "graph_all_fp32_ms": 2.8110560178756714,
+  "graph_all_fp16_ms": 2.1383039951324463,
+  "graph_head_fp16_ms": 0.8130239844322205,
+  "graph_head_dedup_fp16_ms": 0.6482079923152924,
+  "graph_all_dedup_fp16_ms": 1.9761120080947876,
+  "dedup_same_output": true,
+  "mask_by_K": {
+   "1": {
+    "dynconv_ms": 0.21827199310064316,
+    "einsum_ms": 0.23796799778938293,
+    "upsample640_ms": 0.03232000023126602,
+    "upsample1080p_ms": 0.11326399818062782,
+    "upsample640_float_MB": 1.6384,
+    "upsample1080p_float_MB": 8.2944
+   },
+   "10": {
+    "dynconv_ms": 0.32816000282764435,
+    "einsum_ms": 0.26100799441337585,
+    "upsample640_ms": 0.0660799965262413,
+    "upsample1080p_ms": 0.651775985956192,
+    "upsample640_float_MB": 16.384,
+    "upsample1080p_float_MB": 82.944
+   },
+   "30": {
+    "dynconv_ms": 0.45559999346733093,
+    "einsum_ms": 0.33828800916671753,
+    "upsample640_ms": 0.3354880064725876,
+    "upsample1080p_ms": 1.9587680101394653,
+    "upsample640_float_MB": 49.152,
+    "upsample1080p_float_MB": 248.832
+   },
+   "100": {
+    "dynconv_ms": 1.0324640274047852,
+    "einsum_ms": 0.7578719854354858,
+    "upsample640_ms": 1.2972000241279602,
+    "upsample1080p_ms": 7.053759813308716,
+    "upsample640_float_MB": 163.84,
+    "upsample1080p_float_MB": 829.44
+   }
+  },
+  "device": "NVIDIA GeForce RTX 5070",
+  "torch": "2.10.0+cu128"
+ }
+}

@@ -1,0 +1,79 @@
+<!--title: 学習済みの重みで試す：牛の写真で 169 個の数と相対座標を動かす-->
+<!--desc: 公開されている RTMDet-Ins-tiny（COCO で学習）を牛 14 頭の写真に当て、マスク特徴と牛ごとの 169 個の数を取り出して、動的畳み込みをブラウザの中で計算し直す実験。相対座標を 0 にするとマスクの 39% が別の牛に出る、中心を動かすとマスクが別の牛に移る、特徴を 0 にしても牛の形が出る、を自分で確かめられる。-->
+<div class="hero">
+  <p class="eyebrow">実験 ・ RTMDet-Ins-tiny（COCO、mmdetection 3.3.0 の公開重み）</p>
+  <h1>学習済みの重みで試す</h1>
+  <p class="lead">前のページの話を、本物の学習済みの重みで確かめます。牛が 14 頭いる写真で、ネットワークが出した「マスク特徴（8 チャネル）」と「牛ごとの 169 個の数」を取り出し、3 層の動的畳み込みをこのページの中で計算し直します。入力を変えたとき、マスクがどう変わるかを見てください。</p>
+</div>
+
+<article>
+<section id="lab-sec">
+  <h2><span class="no">01</span>動かす</h2>
+  <div class="lab" id="lab">
+    <canvas id="lab-cv" aria-label="牛の写真とマスク"></canvas>
+    <div class="bar">
+      <span class="seg" role="group" aria-label="動的畳み込みに入れるもの">
+        <button data-mode="normal" aria-pressed="true">ふつう</button>
+        <button data-mode="nocoord" aria-pressed="false">相対座標を 0 に</button>
+        <button data-mode="nofeat" aria-pressed="false">特徴を 0 に</button>
+      </span>
+      <label><input type="checkbox" id="lab-prob"> 確率で塗る（しきい値なし）</label>
+      <label><input type="checkbox" id="lab-oth" checked> ほかの牛のマスクの縁</label>
+    </div>
+    <div class="bar">
+      <button class="plain" id="lab-jump">中心だけ次の牛へ</button>
+      <button class="plain" id="lab-reset">中心を元に戻す</button>
+    </div>
+    <p class="read" id="lab-read">読み込み中…</p>
+    <div class="kgrid" id="lab-kernel"></div>
+    <p class="read" id="lab-check"></p>
+  </div>
+  <ul class="kp">
+    <li><b>牛をクリック</b>すると、その牛を担当する点の 169 個の数に切り替わります（朱がその牛のマスク、白い点が担当の点、破線が予測の箱）。</li>
+    <li><b>白い点をドラッグ</b>すると、169 個の数はそのままで、相対座標の中心だけが動きます。</li>
+    <li>計算は 1/8 の格子（52×140）で行い、PyTorch と同じ双線形補間で 8 倍に広げ、0 より大きいところ（確率 0.5 より上）を塗っています。</li>
+  </ul>
+</section>
+
+<section id="three">
+  <h2><span class="no">02</span>3 つの実験と、読み取れること</h2>
+  <h3>① 相対座標を 0 にする ― 重みだけでは「どの牛か」が分からない</h3>
+  <p>「相対座標を 0 に」を押すと、選んだ牛だけでなく、<b>ほかの牛の上にもマスクが出ます</b>。座標を 0 にすると、どの画素も「中心にいる」ことになり、マスクは画素の見た目だけで決まります。169 個の数が覚えているのは「この牛らしい見た目」なので、似た見た目のほかの牛でも反応するのです。</p>
+  <div class="tablewrap"><table>
+    <caption>14 頭すべてで集計（1/8 の格子のセルの数。「ほかの牛の上」は、ほかの牛のふつうのマスクに入っていて、自分のふつうのマスクには入っていないセル）</caption>
+    <thead><tr><th></th><th class="num">マスクの合計</th><th class="num">ほかの牛の上</th><th class="num">割合</th><th class="num">ほかの牛にかかった頭数</th></tr></thead>
+    <tr><td>ふつう</td><td class="num">961</td><td class="num">0</td><td class="num">0%</td><td class="num">0 / 14</td></tr>
+    <tr class="me"><td>相対座標を 0 に</td><td class="num">25,273</td><td class="num">9,928</td><td class="num">39%</td><td class="num">14 / 14</td></tr>
+  </table></div>
+  <p>これが <a href="/doteki#problem">01 の問題</a>の、本物の重みでの姿です。マスクの面積は 26 倍になり、牛の上だけでなく、背景の一部にも広がります。</p>
+  <div class="note"><b>注意</b>この実験は、相対座標を使うように学習したネットワークから、あとで座標だけを抜いたものです。学習のときに見たことのない入力なので、「座標なしで学習したらこうなる」とは言えません。座標なしで学習し直した場合は、CondInst の表 3 でマスク AP が 35.7 → 31.4 です。ここで見えるのは、<b>学習した 169 個の数が、どの程度「見た目」で反応し、どの程度「位置」で絞っているか</b>です。</div>
+
+  <h3>② 中心だけ動かす ― 位置は座標が決める</h3>
+  <p>白い点を別の牛の上へドラッグする（または「中心だけ次の牛へ」）と、<b>マスクがその牛へ移ります</b>。169 個の数は元の牛のものなのに、移った先の牛の形にほぼ沿ったマスクが出ます。何もない草地に置くと、マスクは小さくなるか、まったく出なくなります（牛 #0 の数で、ふつう 103 セルが草地では 0〜11 セル）。重みは「こういう見た目の、このくらいの大きさのもの」を、座標は「どこの」を受け持っていることが分かります。</p>
+
+  <h3>③ 特徴を 0 にする ― 169 個の数は形も覚えている</h3>
+  <p>「特徴を 0 に（座標だけ）」にすると、見た目の情報が全部なくなりますが、<b>中心のまわりに牛の形のかたまり</b>が出ます（牛 #0 で 49 セル。ふつうのマスクは 103 セル）。169 個の数が、中心からのずれだけで描ける「形と大きさ」を持っている証拠です。CondInst の表 3 の「相対座標だけで 31.3」に当たります。</p>
+</section>
+
+<section id="kernel">
+  <h2><span class="no">03</span>169 個の数を見る</h2>
+  <p>実験の下の小さな表が、選んだ牛の 169 個の数です。W¹ の左の 2 列が相対座標（x, y）にかかる重み、残りの 8 列がマスク特徴にかかる重みです。牛を切り替えると、表の模様が変わります。<b>ネットワークの中で、牛ごとに違う重みが本当に作られている</b>ことが見えます。</p>
+</section>
+
+<section id="protos">
+  <h2><span class="no">04</span>マスク特徴（8 チャネル）を見る</h2>
+  <p>動的畳み込みに入る、全部の牛で共通の 8 チャネルです（チャネルごとに最小から最大を薄い色から濃い色に）。牛の体・縁・影・背景などに反応するチャネルが混ざっています。どのチャネルを足し引きして牛 1 頭を取り出すかを決めるのが、169 個の数の W¹ の右 8 列です。</p>
+  <div class="protos" id="lab-protos"></div>
+</section>
+
+<section id="setup">
+  <h2><span class="no">05</span>実験の条件</h2>
+  <ul class="kp">
+    <li>モデル：mmdetection 3.3.0 の <code>rtmdet-ins_tiny_8xb32-300e_coco</code> の設定と、公開されている COCO の学習済み重み（ファイル名の末尾 ec670f7e、ハッシュ一致を確認）。</li>
+    <li>写真：「Cattle in a Pasture」（Alabama Extension、ACES・Justin Miller、CC0 1.0、Wikimedia Commons）の 1280×853 版から、1120×400 を切り出し。縮小せずにそのまま入れ、下を 16 画素埋めて 1120×416（32 の倍数）にしています。</li>
+    <li>検出：点数 0.3 以上の 14 個（すべて「cow」）。NMS の後に残った点の 169 個の数を書き出しています。</li>
+    <li>このページの計算は、PyTorch の出力と小数点以下 4 桁で一致することを確かめています（実験の下の「検算」）。</li>
+  </ul>
+</section>
+</article>
+<script defer src="/lab/lab.js"></script>

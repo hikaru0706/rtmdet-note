@@ -1,0 +1,178 @@
+<!--title: ラベル割り当てと損失：動的ソフトラベル割り当ての式 1〜4-->
+<!--desc: RTMDet の動的ソフトラベル割り当てを式で読む。コスト行列 C = Ccls + 3Creg + Ccenter、IoU をソフトラベルにした分類コスト、GIoU ではなく −log IoU、10^(d−3) の柔らかい中心の事前分布、上位 13 個の IoU の和で決める dynamic k。コストを手で動かす計算機と、QFL・GIoU・Dice の損失。-->
+<div class="hero">
+  <p class="eyebrow">§3.3 ・ 式 (1)–(4) ・ 表 6</p>
+  <h1>ラベル割り当てと損失</h1>
+  <p class="lead">学習では、8400 個の点のうちどれに「この物体を当てなさい」と教えるかを、毎回決めなければなりません。RTMDet はこれを、今のネットワークの予測の良さから決めます（動的な割り当て）。論文の工夫は、その「良さ」の測り方の 3 か所にあります。</p>
+</div>
+
+<nav class="toc"><strong>目次</strong><ol>
+  <li><a href="#what">何を決めるのか</a></li>
+  <li><a href="#why">なぜ動的にするのか</a></li>
+  <li><a href="#cost">コスト行列（式 1）</a></li>
+  <li><a href="#soft">ソフトラベルの分類コスト（式 2）</a></li>
+  <li><a href="#logiou">−log IoU の回帰コスト（式 3）</a></li>
+  <li><a href="#center">柔らかい中心（式 4）</a></li>
+  <li><a href="#k">dynamic k と重なりの解消</a></li>
+  <li><a href="#calc">コストを動かして見る</a></li>
+  <li><a href="#ablation">効き目（表 6）</a></li>
+  <li><a href="#loss">損失</a></li>
+</ol></nav>
+
+<article>
+<section id="what">
+  <h2><span class="no">01</span>何を決めるのか</h2>
+  <p>640×640 の入力では、P3・P4・P5 の点が合わせて 8400 個あり、どの点もクラスの点数と箱を出します。学習では、正解の物体 \(g_1, \dots, g_G\) のそれぞれについて、<b>どの点を正例にするか</b>（その物体のクラスと箱を当てさせるか）を決め、残りは背景として「どのクラスでもない」と教えます。これがラベルの割り当てです。</p>
+  <p>割り当ての決め方は、検出器の歴史の大きな流れの一つです。</p>
+  <ul class="kp">
+    <li><b>固定の規則</b>：アンカーの箱と正解の IoU がしきい値以上なら正例（RetinaNet）。正解の中心の近くで、段の担当する大きさに合う点を正例（FCOS）。</li>
+    <li><b>統計で決める</b>：候補の IoU の平均＋標準偏差をしきい値にする（ATSS）。ATSS は、アンカーの有無より割り当ての違いが精度の差の原因だと示しました。</li>
+    <li><b>予測で決める（動的）</b>：割り当てを最適輸送の問題として解く（OTA）。それを近似して速くした SimOTA（YOLOX）。RTMDet は SimOTA を土台にしています。</li>
+  </ul>
+</section>
+
+<section id="why">
+  <h2><span class="q">問</span>なぜ割り当てを「動的」にするのか</h2>
+  <p class="src">論文 2 章「Label assignment」・3.3 節</p>
+  <p>固定の規則は、ネットワークがまだ何も学んでいないときと、学び終わったときとで同じ点を選びます。しかし、ある物体をうまく当てられる点は、物体の形や向きや周りによって変わります。動的な割り当ては、<b>今のネットワークの予測が良い点（損失が小さくなりそうな点）を正例に選ぶ</b>ので、学びやすい点に学ばせることになり、収束が速く、精度も上がります。DETR のハンガリアン法による 1 対 1 の対応づけが発想のもとだと論文は書いています。</p>
+  <p>ただし、何でも予測で決めると、学習の初めの、でたらめな予測に引きずられます。そこで RTMDet は、点の中心が正解の箱の中にあるものだけを候補にし（実装では <code>DynamicSoftLabelAssigner</code> の最初の絞り込み）、さらに中心からの距離にもコストを付けます（式 4）。</p>
+</section>
+
+<section id="cost">
+  <h2><span class="no">03</span>コスト行列（式 1）</h2>
+  <p class="src">論文 式 (1)</p>
+  <p>候補の点 \(i\) と正解 \(j\) の組ごとに、次のコストを計算します。小さいほど「点 \(i\) は物体 \(j\) の担当に向いている」という意味です。</p>
+  <div class="eq">$$C_{ij} = \lambda_1\,C^{\mathrm{cls}}_{ij} + \lambda_2\,C^{\mathrm{reg}}_{ij} + \lambda_3\,C^{\mathrm{center}}_{ij}, \qquad \lambda_1 = 1,\ \lambda_2 = 3,\ \lambda_3 = 1$$</div>
+  <p>実装（mmdetection 3.3.0）でも、回帰コストの重み <code>iou_weight=3.0</code> だけが 3 で、ほかは 1 です。以下、3 つの項を一つずつ見ます。</p>
+</section>
+
+<section id="soft">
+  <h2><span class="q">問</span>なぜ分類のコストにソフトラベル（IoU）を使うのか</h2>
+  <p class="src">論文 式 (2)、GFL（Li ほか 2020）</p>
+  <p>これまでの方法は、分類のコストを 2 値のラベル（正解のクラスなら 1）で計算していました。すると、<b>点数は高いのに箱が外れている予測</b>も、分類のコストは小さくなります。分類と箱の良さがばらばらに評価されるのです。RTMDet は、予測の箱と正解の IoU をラベルにします。</p>
+  <div class="eq">$$C^{\mathrm{cls}} = \CE(P,\,Y_{\mathrm{soft}}) \times (Y_{\mathrm{soft}} - P)^2, \qquad Y_{\mathrm{soft}} = \IoU(\hat b_i, b_j)$$</div>
+  <p>\(P\) は正解のクラスの点数（シグモイドの後）、\(\CE\) は 2 値の交差エントロピー \(-[Y\log P + (1-Y)\log(1-P)]\) です。うしろの \((Y-P)^2\) は、目標から遠い予測ほどコストを強める重みです。4 つの場合を計算すると、違いがはっきりします。</p>
+  <div class="tablewrap"><table>
+    <thead><tr><th>点数 \(P\)</th><th>IoU</th><th class="num">2 値のラベル</th><th class="num">ソフトラベル</th><th>意味</th></tr></thead>
+    <tr><td class="num">0.9</td><td class="num">0.9</td><td class="num">0.0011</td><td class="num">0.0000</td><td>どちらも良い</td></tr>
+    <tr class="me"><td class="num">0.9</td><td class="num">0.3</td><td class="num">0.0011</td><td class="num">0.5916</td><td>点数だけ高い → ソフトでは選ばれにくい</td></tr>
+    <tr class="me"><td class="num">0.3</td><td class="num">0.9</td><td class="num">0.5899</td><td class="num">0.4029</td><td>箱は良いのに点数が低い → ソフトでは少し選ばれやすい</td></tr>
+    <tr><td class="num">0.3</td><td class="num">0.3</td><td class="num">0.5899</td><td class="num">0.0000</td><td>点数と箱の良さが合っている</td></tr>
+  </table></div>
+  <p>2 値のラベルでは、2 行目（点数 0.9・IoU 0.3）は最良の組と同じくらい小さいコストになります。ソフトラベルでは、<b>点数が箱の良さと合っていないこと</b>そのものにコストがかかります。論文は、これで割り当てのコストの区別がはっきりし、2 値のラベルによるノイズや不安定さも避けられる、と説明しています。</p>
+  <aside class="side"><b>注</b>この形は GFL の Quality Focal Loss（\(\beta=2\)）と同じです。RTMDet は学習の分類損失にも QFL を使うので、割り当てのコストと損失の分類の部分は同じ形になります。</aside>
+  <p>実装では、全クラスについて足し合わせます。正解でないクラスはラベル 0 なので、別のクラスに高い点数を出している点にもコストがかかります。</p>
+</section>
+
+<section id="logiou">
+  <h2><span class="q">問</span>なぜ割り当てでは GIoU ではなく \(-\log\IoU\) なのか</h2>
+  <p class="src">論文 式 (3)</p>
+  <p>学習の損失には GIoU 損失を使いますが、割り当てのコストには使いません。論文は、GIoU をコストにすると最良の組と最悪の組の差が 1 より小さく、良い組と悪い組の区別がつきにくいと述べ、IoU の対数を使います。</p>
+  <div class="eq">$$C^{\mathrm{reg}} = -\log \IoU(\hat b_i, b_j)$$</div>
+  <div class="tablewrap"><table>
+    <thead><tr><th class="num">IoU</th><th class="num">0.95</th><th class="num">0.9</th><th class="num">0.7</th><th class="num">0.5</th><th class="num">0.3</th><th class="num">0.1</th><th class="num">0.01</th></tr></thead>
+    <tr><td>\(1-\IoU\)</td><td class="num">0.05</td><td class="num">0.10</td><td class="num">0.30</td><td class="num">0.50</td><td class="num">0.70</td><td class="num">0.90</td><td class="num">0.99</td></tr>
+    <tr class="me"><td>\(-\log\IoU\)</td><td class="num">0.051</td><td class="num">0.105</td><td class="num">0.357</td><td class="num">0.693</td><td class="num">1.204</td><td class="num">2.303</td><td class="num">4.605</td></tr>
+    <tr><td>\(\times\lambda_2 = 3\)</td><td class="num">0.154</td><td class="num">0.316</td><td class="num">1.070</td><td class="num">2.079</td><td class="num">3.612</td><td class="num">6.908</td><td class="num">13.82</td></tr>
+  </table></div>
+  <p>IoU が 1 に近いところでは \(1-\IoU\) とほとんど同じで、IoU が小さくなるほど際限なく大きくなります。<b>悪い組み合わせを大きく引き離す</b>ので、上位を選ぶときに紛れにくくなります。</p>
+  <aside class="side"><b>注</b>コストと損失を同じ式にする（割り当ての基準＝学習の目標）のがこれまでの普通のやり方でした。RTMDet はあえて違う式にしています（論文 2 章の最後）。</aside>
+</section>
+
+<section id="center">
+  <h2><span class="q">問</span>なぜ中心の事前分布を「柔らかく」するのか</h2>
+  <p class="src">論文 式 (4)、実装 <code>soft_center_radius=3.0</code></p>
+  <p>SimOTA などは、正解の中心のまわりの決まった範囲（たとえば 3×3 の点）だけを候補にする固定の事前分布を使っていました。RTMDet は、距離に応じてなめらかに増えるコストにします。</p>
+  <div class="eq">$$C^{\mathrm{center}} = \alpha^{\,|x_{\mathrm{pred}} - x_{\mathrm{gt}}| - \beta}, \qquad \alpha = 10,\ \beta = 3$$</div>
+  <p>実装では、距離は点と正解の中心のユークリッド距離を<b>その点の段の stride で割った値</b> \(d\) です。つまり \(10^{\,d-3}\) です。</p>
+  <div class="tablewrap"><table>
+    <thead><tr><th>\(d\)（stride 単位）</th><th class="num">0</th><th class="num">1</th><th class="num">2</th><th class="num">2.5</th><th class="num">3</th><th class="num">3.5</th><th class="num">4</th><th class="num">5</th></tr></thead>
+    <tr class="me"><td>\(10^{\,d-3}\)</td><td class="num">0.001</td><td class="num">0.01</td><td class="num">0.1</td><td class="num">0.32</td><td class="num">1</td><td class="num">3.2</td><td class="num">10</td><td class="num">100</td></tr>
+  </table></div>
+  <p>3 stride までは、ほかの項（たとえば IoU 0.9 で 0.32）に比べて小さく、ほとんど邪魔をしません。3 stride を超えると 1 stride ごとに 10 倍になり、遠い点はまず選ばれません。<b>「だいたい半径 3 stride」という目安を持ちながら、境目で急に切らない</b>のが柔らかい事前分布です。境目のすぐ外の点が、予測が良いのに機械的に外されることがなくなります。</p>
+  <p>インスタンス分割（RTMDet-Ins）では、中心として箱の中心ではなく<b>マスクの重心</b>を使います（論文 3.4 節。実装の <code>center_of_mass</code>）。L 字やドーナツ形のように、箱の中心が物体の上にない形でも、物体の上の点が選ばれやすくなります。</p>
+</section>
+
+<section id="k">
+  <h2><span class="no">07</span>dynamic k と重なりの解消</h2>
+  <p class="src">SimOTA と同じ（実装 <code>dynamic_k_matching</code>、<code>topk=13</code>）</p>
+  <p>コスト行列ができたら、物体ごとに何個の点を正例にするかを決めます。</p>
+  <ol class="kp">
+    <li>物体 \(j\) について、候補の点との IoU の大きい方から 13 個を取り、その和を切り捨てた整数を \(k_j\) とする（最低 1）。</li>
+    <li>物体 \(j\) のコストが小さい方から \(k_j\) 個の点を、物体 \(j\) の正例にする。</li>
+    <li>1 つの点が複数の物体に選ばれたら、コストが最小の物体だけに残す。</li>
+  </ol>
+  <p>たとえば、よく当たっている大きな物体で上位 13 個の IoU が 0.82, 0.80, …, 0.15（和 7.21）なら \(k=7\)。小さかったり予測がまだ悪かったりして和が 1.62 なら \(k=1\) です。<b>予測がうまくいっている物体ほど、多くの点に学ばせる</b>仕組みで、学習が進むにつれて正例の数が自然に変わります。</p>
+</section>
+
+<section id="calc">
+  <h2><span class="no">08</span>コストを動かして見る</h2>
+  <p>候補の点 1 つと正解 1 つの組のコストです。分類のコストは正解のクラスの分だけ（ほかのクラスの点数は 0 とする）。</p>
+  <div class="lab" id="calc-box">
+    <div class="calc">
+      <label><b>点数 <i>P</i></b><input type="range" id="cP" min="0.01" max="0.99" step="0.01" value="0.9"><span class="v" id="vP">0.90</span></label>
+      <label><b>IoU</b><input type="range" id="cI" min="0.01" max="1" step="0.01" value="0.3"><span class="v" id="vI">0.30</span></label>
+      <label><b>距離 <i>d</i></b><input type="range" id="cD" min="0" max="6" step="0.1" value="1"><span class="v" id="vD">1.0</span></label>
+    </div>
+    <div class="tablewrap"><table>
+      <thead><tr><th></th><th class="num">分類</th><th class="num">回帰 ×3</th><th class="num">中心</th><th class="num">合計</th></tr></thead>
+      <tr><td>2 値のラベル・GIoU 風（\(1-\IoU\)）</td><td class="num" id="o1"></td><td class="num" id="o2"></td><td class="num" id="o3"></td><td class="num" id="o4"></td></tr>
+      <tr class="me"><td>RTMDet（ソフト・\(-\log\IoU\)・\(10^{d-3}\)）</td><td class="num" id="o5"></td><td class="num" id="o6"></td><td class="num" id="o7"></td><td class="num" id="o8"></td></tr>
+    </table></div>
+    <p class="read">上の行は比べるための参考で、中心の項は同じものを入れています（GIoU は箱の形で値が変わるので、ここでは重なっているときの近似 \(1-\IoU\) を使っています）。</p>
+  </div>
+  <script>
+  (function () {
+    const $ = id => document.getElementById(id);
+    const ce = (p, y) => -(y * Math.log(p) + (1 - y) * Math.log(1 - p));
+    function upd() {
+      const P = +$('cP').value, I = +$('cI').value, D = +$('cD').value;
+      $('vP').textContent = P.toFixed(2); $('vI').textContent = I.toFixed(2); $('vD').textContent = D.toFixed(1);
+      const hard = ce(P, 1) * (1 - P) ** 2, soft = ce(P, I) * (I - P) ** 2;
+      const g = 3 * (1 - I), l = 3 * -Math.log(I + 1e-7), c = Math.pow(10, D - 3);
+      const f = v => v >= 100 ? v.toFixed(0) : v >= 10 ? v.toFixed(1) : v.toFixed(3);
+      $('o1').textContent = f(hard); $('o2').textContent = f(g); $('o3').textContent = f(c); $('o4').textContent = f(hard + g + c);
+      $('o5').textContent = f(soft); $('o6').textContent = f(l); $('o7').textContent = f(c); $('o8').textContent = f(soft + l + c);
+    }
+    ['cP', 'cI', 'cD'].forEach(id => $(id).addEventListener('input', upd)); upd();
+  })();
+  </script>
+</section>
+
+<section id="ablation">
+  <h2><span class="no">09</span>効き目（表 6）</h2>
+  <p class="src">論文 表 6（(a)(b) は ResNet-50・1x、(c) は RTMDet-s・同じ損失と学習）</p>
+  <div class="tablewrap"><table>
+    <caption>(a) 1 つずつ足す（SimOTA＋Focal Loss＋GIoU のコストが出発点）</caption>
+    <thead><tr><th>ソフトな分類コスト</th><th>柔らかい中心</th><th>\(-\log\IoU\)</th><th class="num">AP</th></tr></thead>
+    <tr><td></td><td></td><td></td><td class="num">39.9</td></tr>
+    <tr><td>✓</td><td></td><td></td><td class="num">40.3</td></tr>
+    <tr><td>✓</td><td>✓</td><td></td><td class="num">40.8</td></tr>
+    <tr class="me"><td>✓</td><td>✓</td><td>✓</td><td class="num">41.3</td></tr>
+  </table></div>
+  <div class="tablewrap"><table>
+    <caption>(b) ほかの割り当て　(c) SimOTA との比較</caption>
+    <thead><tr><th>方法</th><th class="num">AP</th><th></th><th>方法（RTMDet-s）</th><th class="num">AP</th></tr></thead>
+    <tr><td>ATSS</td><td class="num">39.2</td><td></td><td>SimOTA</td><td class="num">43.2</td></tr>
+    <tr><td>PAA</td><td class="num">40.4</td><td></td><td><b>RTMDet の割り当て</b></td><td class="num">44.5</td></tr>
+    <tr><td>OTA</td><td class="num">40.7</td><td></td><td></td><td></td></tr>
+    <tr><td>TOOD（T-Head なし）</td><td class="num">40.7</td><td></td><td></td><td></td></tr>
+    <tr class="me"><td>RTMDet の割り当て</td><td class="num">41.3</td><td></td><td></td><td></td></tr>
+  </table></div>
+  <p>3 つの工夫はそれぞれ 0.4〜0.5 ずつ効き、合わせて 1.4。同じ損失で SimOTA と入れ替えると、長い学習と強い増強の RTMDet-s で 1.3 の差になります。推論の速さは変わりません。割り当ては学習のときだけの仕組みだからです。</p>
+</section>
+
+<section id="loss">
+  <h2><span class="no">10</span>損失</h2>
+  <p class="src">実装（rtmdet-ins の設定と <code>RTMDetHead.loss_by_feat_single</code>）</p>
+  <p>割り当てが決まったら、正例と負例に対して損失を計算します。</p>
+  <div class="eq">$$L = L_{\mathrm{QFL}} + 2\,L_{\mathrm{GIoU}} + 2\,L_{\mathrm{Dice}}$$</div>
+  <ul class="kp">
+    <li><b>分類：Quality Focal Loss（\(\beta = 2\)）</b>。正例の目標は、割り当てのときの IoU です（2 値の 1 ではない）。負例の目標は 0。
+      <div class="eq">$$L_{\mathrm{QFL}}(\sigma, y) = -\,|y-\sigma|^{\beta}\,\big[(1-y)\log(1-\sigma) + y\log\sigma\big]$$</div>
+      点数が「箱がどれだけ合っているか」まで含むように学ぶので、推論で点数の高い順に並べると、箱の良い順にもなります（GFL の考え方）。FCOS のように箱の良さを別の枝（center-ness）で出してかけ合わせる必要がなく、RTMDet にはその枝がありません。</li>
+    <li><b>箱：GIoU 損失（重み 2）</b>。実装では正例ごとに<b>その IoU で重みをつけた平均</b>にしています。もともと良く当たっている点の箱を、より強く直します。</li>
+    <li><b>マスク：Dice 損失（重み 2）</b>。正例の点ごとに作ったマスクを、割り当てた物体の正解マスクと比べます。なぜ Dice なのかは <a href="/doteki#train">動的畳み込み 06</a> で。</li>
+  </ul>
+</section>
+</article>

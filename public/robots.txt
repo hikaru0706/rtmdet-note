@@ -1,0 +1,3 @@
+User-agent: *
+Allow: /
+Sitemap: https://rtmdet-note.web.app/sitemap.xml

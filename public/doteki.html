@@ -1,0 +1,261 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>動的畳み込み：なぜマスクの重みを物体ごとに作るのか｜RTMDet を読む</title>
+<meta name="description" content="RTMDet-Ins（CondInst と同じ方式）のマスクの枝を式で読む。重みが固定の畳み込みでは同じ見た目の 2 つの物体を分けられない理由、切り抜く（Mask R-CNN）・混ぜる（YOLACT）・重みを作る（CondInst）の比較、169 個の数の内訳、相対座標が要る理由、1 層では足りず 3 層・8 チャネルで足りる理由、Dice 損失、動的畳み込みの系譜。">
+<link rel="canonical" href="https://rtmdet-note.web.app/doteki">
+<meta property="og:title" content="動的畳み込み：なぜマスクの重みを物体ごとに作るのか｜RTMDet を読む">
+<meta property="og:description" content="RTMDet-Ins（CondInst と同じ方式）のマスクの枝を式で読む。重みが固定の畳み込みでは同じ見た目の 2 つの物体を分けられない理由、切り抜く（Mask R-CNN）・混ぜる（YOLACT）・重みを作る（CondInst）の比較、169 個の数の内訳、相対座標が要る理由、1 層では足りず 3 層・8 チャネルで足りる理由、Dice 損失、動的畳み込みの系譜。">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://rtmdet-note.web.app/doteki">
+<meta property="og:image" content="https://rtmdet-note.web.app/og.png">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=BIZ+UDPGothic:wght@400;700&family=BIZ+UDPMincho:wght@400;700&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.19.0/katex.min.css">
+<script defer src="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.19.0/katex.min.js"></script>
+<script defer src="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.19.0/contrib/auto-render.min.js" onload="renderMathInElement(document.body,{delimiters:[{left:'$$',right:'$$',display:true},{left:'\\(',right:'\\)',display:false}],throwOnError:false,macros:{'\\R':'\\mathbb{R}','\\relu':'\\operatorname{ReLU}','\\IoU':'\\mathrm{IoU}','\\CE':'\\operatorname{CE}'}})"></script>
+<link rel="stylesheet" href="/style.css">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="google-site-verification" content="Vni--_pF_s9ADA-xtSbt_DIjOcew5CdUhflgkWiizew">
+<meta property="og:site_name" content="RTMDet を読む">
+<meta property="og:locale" content="ja_JP">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "WebPage", "name": "動的畳み込み：なぜマスクの重みを物体ごとに作るのか｜RTMDet を読む", "url": "https://rtmdet-note.web.app/doteki", "inLanguage": "ja", "isPartOf": {"@type": "WebSite", "name": "RTMDet を読む", "url": "https://rtmdet-note.web.app/"}, "description": "RTMDet-Ins（CondInst と同じ方式）のマスクの枝を式で読む。重みが固定の畳み込みでは同じ見た目の 2 つの物体を分けられない理由、切り抜く（Mask R-CNN）・混ぜる（YOLACT）・重みを作る（CondInst）の比較、169 個の数の内訳、相対座標が要る理由、1 層では足りず 3 層・8 チャネルで足りる理由、Dice 損失、動的畳み込みの系譜。"}</script>
+</head>
+<body>
+<header class="site"><div class="wrap"><a class="logo" href="/">RTMDet を読む<span>実時間の検出とインスタンス分割を、式と実装と実測で</span></a><nav><a href="/">トップ</a><a href="/kouzou">構造</a><a href="/wariate">割り当て</a><a href="/doteki" aria-current="page">動的畳み込み</a><a href="/jikken">実験</a><a href="/kunren">学習</a><a href="/suiron">推論</a><a href="/bunken">文献</a></nav></div></header>
+<main class="wrap">
+<div class="hero">
+  <p class="eyebrow">§3.4 ・ 図 4 ・ CondInst（Tian, Shen, Chen 2020）</p>
+  <h1>動的畳み込み：なぜマスクの重みを物体ごとに作るのか</h1>
+  <p class="lead">RTMDet-Ins のマスクの枝は、物体ごとに 169 個の数を予測し、それを 3 層の 1×1 畳み込みの重みにして、画像全体の特徴に当てます。入力によって重みが変わる畳み込みを、動的畳み込みと呼びます。ふつうの畳み込みは、学習が終われば重みは固定です。なぜ、わざわざ重みを作るのでしょうか。</p>
+</div>
+
+<div class="answer col"><b>先に答え</b>重みが固定の畳み込みは、<b>同じように見える 2 つの物体に、違う答えを出せない</b>からです。A のマスクでは B を 0 に、B のマスクでは B を 1 にしなければなりません。入力が同じなら出力も同じになる固定の関数には無理なので、「どの物体のマスクか」をどこかで入力に足す必要があります。RTMDet-Ins は、それを<b>物体ごとに作る重み</b>と<b>その物体の中心からの相対座標</b>の 2 つで足します。</div>
+
+<nav class="toc"><strong>目次</strong><ol>
+  <li><a href="#problem">インスタンス分割の難しさ</a></li>
+  <li><a href="#ways">「どの物体か」の渡し方</a></li>
+  <li><a href="#formula">RTMDet-Ins の式と 169 個の内訳</a></li>
+  <li><a href="#coord">なぜ相対座標を足すのか</a></li>
+  <li><a href="#depth">なぜ 1 層ではだめなのか</a></li>
+  <li><a href="#small">なぜ小さくて済むのか</a></li>
+  <li><a href="#train">学習と Dice 損失</a></li>
+  <li><a href="#family">動的畳み込みの仲間</a></li>
+</ol></nav>
+
+<article>
+<section id="problem">
+  <h2><span class="no">01</span>インスタンス分割の難しさ</h2>
+  <p class="src">CondInst 1 章</p>
+  <p>意味的分割（どの画素が「牛」か）は、固定の重みの全畳み込みネットワーク（FCN）が得意です。出力の画素 \(p\) の値は、\(p\) のまわりの入力 \(x_{N(p)}\) だけで決まります。</p>
+  <div class="eq"><div class="eqrow">$$y(p) = f_W\big(x_{N(p)}\big)$$ $$(W\text{ は学習後は固定})$$</div></div>
+  <p>この形には大事な性質があります。入力をずらすと出力も同じだけずれる（平行移動に対して同変）、つまり<b>関数 \(f_W\) は「どこにあるか」を知らず、「どう見えるか」だけで答えます</b>。意味的分割にはこれで十分です。</p>
+  <p>インスタンス分割では、物体 1 つにつき 1 枚のマスクが要り、枚数は画像ごとに違います。牛 A と牛 B が並んでいて、見た目がよく似ているとします。</p>
+  <ul class="kp">
+    <li>「A のマスク」では、B の上の画素 \(p_B\) を 0 にしたい。</li>
+    <li>「B のマスク」では、同じ画素 \(p_B\) を 1 にしたい。</li>
+    <li>さらに、A の上の画素 \(p_A\) のまわりが \(p_B\) のまわりとほとんど同じに見えるなら、\(f_W(x_{N(p_A)}) \approx f_W(x_{N(p_B)})\) なので、「A のマスク」で \(p_A\) を 1、\(p_B\) を 0 にすることもできません。</li>
+  </ul>
+  <p>入力が同じなら出力が同じになる関数で、違う答えを出すことはできません。答えは一つで、<b>マスクの関数に「どの物体か」という 2 つめの入力 \(k\) を足す</b>ことです。</p>
+  <div class="eq"><div class="eqrow">$$m_k(p) = g\big(x_{N(p)},\ k\big)$$</div></div>
+  <p>CondInst の言い方では、インスタンス分割には 2 種類の情報が要ります。<b>見た目</b>（何の物体か）と、同じクラスの物体どうしを分ける<b>位置</b>です。</p>
+</section>
+
+<section id="ways">
+  <h2><span class="no">02</span>「どの物体か」の渡し方</h2>
+  <p class="src">CondInst 1 章、YOLACT、SOLOv2</p>
+  <p>\(k\) をどう渡すかで、インスタンス分割の方法はおおよそ分けられます。</p>
+  <div class="tablewrap"><table>
+    <thead><tr><th>方法</th><th>\(k\) の渡し方</th><th>マスクを作る関数</th><th>弱いところ</th></tr></thead>
+    <tr><td>Mask R-CNN</td><td>箱で特徴を<b>切り抜く</b>（RoIAlign で 14×14）</td><td>重みが固定の FCN（3×3・256 チャネルを 4 層）で 28×28 のマスク</td><td>箱の中にほかの物体や背景が入る。28×28 で粗い。物体ごとに重い頭を通す</td></tr>
+    <tr><td>YOLACT</td><td>物体ごとの<b>係数</b>（数個）</td><td>共通の「原型」マップを係数で<b>線形に混ぜ</b>、箱で切る</td><td>線形の組み合わせしか作れない。位置は箱で切って補う</td></tr>
+    <tr><td>SOLOv2</td><td>物体の中心がある格子のセルごとの<b>カーネル</b></td><td>共通の特徴に、セルのカーネルで畳み込む</td><td>（CondInst と同じ時期の、同じ発想の方法）</td></tr>
+    <tr class="me"><td>CondInst・RTMDet-Ins</td><td>物体ごとの<b>重み</b>（169 個）＋<b>相対座標</b></td><td>3 層の小さな FCN を、物体ごとの重みで画像全体に当てる</td><td>下で見る</td></tr>
+  </table></div>
+  <p>YOLACT の「係数で原型を混ぜる」は、実は<b>1 層だけの動的 1×1 畳み込み</b>です。原型のマップを 8 チャネルの特徴、係数をその 1×1 畳み込みの重みと見れば、\(\sigma(\sum_j c_{kj}P_j(p))\) は重みを物体ごとに作った 1 層の畳み込みそのものです。CondInst は、これを<b>3 層に深くし、相対座標を入力に足した</b>もの、と見ることができます。その 2 つの違いが何をもたらすかが、このページの後半の話です。</p>
+</section>
+
+<section id="formula">
+  <h2><span class="no">03</span>RTMDet-Ins の式と 169 個の内訳</h2>
+  <p class="src">論文 3.4 節・図 4、実装 <code>RTMDetInsHead._mask_predict_by_feat_single</code>・<code>parse_dynamic_params</code></p>
+  <figure class="fig">
+    <svg viewBox="0 0 720 260" role="img" aria-label="動的畳み込みの流れ">
+      <defs>
+        <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--ink)"/></marker>
+        <marker id="ahs" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--shu)"/></marker>
+      </defs>
+      <rect class="bx" x="8" y="34" width="128" height="40"/>
+      <text x="72" y="51" text-anchor="middle" font-size="11">点 cₖ のカーネルの枝</text>
+      <text x="72" y="66" text-anchor="middle" font-size="9.5" style="fill:var(--muted)">3×3 ×2 → 1×1</text>
+      <path class="ars" d="M136,54 L170,54"/>
+      <text x="172" y="22" font-size="10.5" class="shu">θₖ ＝ 169 個（並び順のまま）</text>
+      <rect class="bxs" x="172" y="40" width="189" height="28"/><text x="266" y="58" text-anchor="middle" font-size="10.5">W¹ 8×10（80）</text>
+      <rect class="bxs" x="361" y="40" width="151" height="28"/><text x="436" y="58" text-anchor="middle" font-size="10.5">W² 8×8（64）</text>
+      <rect class="bxs" x="512" y="40" width="19" height="28"/>
+      <rect class="bxs" x="531" y="40" width="19" height="28"/>
+      <rect class="bxs" x="550" y="40" width="19" height="28"/>
+      <rect class="bxs" x="569" y="40" width="5" height="28"/>
+      <text x="520" y="84" font-size="9.5" class="shu">W³(8)</text>
+      <text x="556" y="96" font-size="9.5" class="shu">b¹(8) b²(8) b³(1)</text>
+      <rect class="bx" x="8" y="150" width="104" height="38"/><text x="60" y="166" text-anchor="middle" font-size="11">マスク特徴 F</text><text class="mono" x="60" y="181" text-anchor="middle" font-size="9.5">8×h×w（共通）</text>
+      <rect class="bxa" x="8" y="200" width="104" height="38"/><text x="60" y="216" text-anchor="middle" font-size="11">相対座標 rₖ</text><text class="mono" x="60" y="231" text-anchor="middle" font-size="9.5">2×h×w（物体ごと）</text>
+      <path class="ar" d="M112,169 L140,190"/><path class="ar" d="M112,219 L140,200"/>
+      <rect class="bx" x="142" y="176" width="84" height="38"/><text x="184" y="192" text-anchor="middle" font-size="11">連結</text><text class="mono" x="184" y="207" text-anchor="middle" font-size="9.5">10×h×w</text>
+      <path class="ar" d="M226,195 L258,195"/>
+      <rect class="bx" x="260" y="172" width="110" height="46"/><text x="315" y="190" text-anchor="middle" font-size="11">1×1　10→8</text><text x="315" y="207" text-anchor="middle" font-size="10">ReLU</text>
+      <path class="ar" d="M370,195 L398,195"/>
+      <rect class="bx" x="400" y="172" width="110" height="46"/><text x="455" y="190" text-anchor="middle" font-size="11">1×1　8→8</text><text x="455" y="207" text-anchor="middle" font-size="10">ReLU</text>
+      <path class="ar" d="M510,195 L538,195"/>
+      <rect class="bx" x="540" y="172" width="84" height="46"/><text x="582" y="190" text-anchor="middle" font-size="11">1×1　8→1</text><text x="582" y="207" text-anchor="middle" font-size="10">シグモイド</text>
+      <path class="ar" d="M624,195 L648,195"/>
+      <rect class="bx" x="650" y="176" width="62" height="38"/><text x="681" y="192" text-anchor="middle" font-size="11">mₖ</text><text class="mono" x="681" y="207" text-anchor="middle" font-size="9.5">h×w</text>
+      <path class="ars" d="M266,68 L300,170" stroke-dasharray="4 3"/>
+      <path class="ars" d="M436,68 L450,170" stroke-dasharray="4 3"/>
+      <path class="ars" d="M522,100 L575,170" stroke-dasharray="4 3"/>
+      <text x="8" y="120" font-size="10.5" style="fill:var(--muted)">物体ごとに違う重み（赤）を、</text>
+      <text x="8" y="134" font-size="10.5" style="fill:var(--muted)">全物体で共通の特徴に当てる。</text>
+    </svg>
+    <figcaption><b>図 1</b>動的畳み込みの流れ。\(h\times w\) は入力の 1/8（640×640 なら 80×80）。169 個は、実装ではこの順（重みを 3 層分、次にバイアスを 3 層分）に並んでいる。論文の「88・72・9」は層ごとに重みとバイアスを足した数。</figcaption>
+  </figure>
+  <p>式で書きます。\(F \in \R^{8\times h\times w}\) をマスク特徴（P3〜P5 を混ぜて 8 チャネルにしたもの。全物体で共通）、物体 \(k\) を担当する点の位置を \(c_k\)、その点の段の stride を \(s_k\) とします。画素 \(p\) での相対座標は</p>
+  <div class="eq"><div class="eqrow">$$r_k(p) = \frac{c_k - p}{8\,s_k} \in \R^2$$</div></div>
+  <p>これを特徴の前に連結した 10 次元のベクトル \(z^0 = [\,r_k(p);\ F(p)\,]\) に、物体 \(k\) の重みで 3 層の計算をします。</p>
+  <div class="eq"><div class="eqrow">$$z^1 = \relu\!\big(W_k^1 z^0 + b_k^1\big),$$ $$z^2 = \relu\!\big(W_k^2 z^1 + b_k^2\big),$$ $$m_k(p) = \sigma\!\big(W_k^3 z^2 + b_k^3\big)$$</div></div>
+  <p>\(W^1_k \in \R^{8\times 10}\)、\(W^2_k \in \R^{8\times 8}\)、\(W^3_k \in \R^{1\times 8}\)、バイアスは 8・8・1 個。合わせて</p>
+  <div class="eq"><div class="eqrow">$$\underbrace{(10\cdot 8 + 8)}_{88} + \underbrace{(8\cdot 8 + 8)}_{72} + \underbrace{(8\cdot 1 + 1)}_{9} = 169$$</div></div>
+  <aside class="side"><b>注</b>\(K\) 個の物体の計算は、実装では 10\(K\) チャネルの入力に <code>groups=K</code> の畳み込みを 1 回かけてまとめて行います。行列の積（einsum）で書いても同じ値になります（手元で最大の差 \(4.5\times10^{-8}\)）。</aside>
+  <p>1×1 畳み込みを 3 層重ねたものは、<b>画素ごとに同じ小さな MLP（多層パーセプトロン）を当てる</b>のと同じです。画素ごとの入力は「その画素の見た目（8 個）」と「物体の中心からのずれ（2 個）」、MLP の重みは物体ごとに違う、という形です。</p>
+  <p>169 個の数は、ヘッドのカーネルの枝が<b>8400 個の点のすべてで</b>出しています（段ごとに 169×80×80、169×40×40、169×20×20）。推論では NMS で残った点（最大 100 個）の分だけを取り出して使います。学習では、割り当てで正例になった点の分を使います。</p>
+</section>
+
+<section id="coord">
+  <h2><span class="q">問</span>なぜ相対座標を足すのか</h2>
+  <p class="src">CondInst 表 3、<a href="/jikken">学習済みの重みで試す</a></p>
+  <p>重みを物体ごとに作るだけでは、まだ足りません。相対座標がないと、マスクは</p>
+  <div class="eq"><div class="eqrow">$$m_k(p) = g_{\theta_k}\big(F(p)\big)$$</div></div>
+  <p>で、やはり<b>画素の見た目だけの関数</b>です。\(\theta_k\) は牛 A の中心の特徴から作られるので「茶色で、この大きさの牛」のような情報を持てますが、同じような茶色の牛 B の上でも同じように反応してしまいます。01 の問題が、重みを変えただけでは解けないのです。</p>
+  <p>手元で、公開されている RTMDet-Ins-tiny の学習済みの重みのまま、牛 14 頭の写真で<b>相対座標だけを 0 にして</b>みました。ふつうに計算したマスクはほかの牛の上に 1 画素も出ませんが、相対座標を 0 にすると、マスクの面積は合計で 26 倍になり、<b>その 39% がほかの牛の上</b>に出ました。14 頭すべてのマスクがほかの牛にかかりました（<a href="/jikken">実験のページ</a>で 1 頭ずつ動かせます）。</p>
+  <div class="tablewrap"><table>
+    <caption>CondInst 表 3：マスクの頭に何を入れるか（ResNet-50、COCO val2017、マスク AP）</caption>
+    <thead><tr><th>入力</th><th class="num">AP</th></tr></thead>
+    <tr><td>マスク特徴だけ（座標なし）</td><td class="num">31.4</td></tr>
+    <tr><td>相対座標だけ（見た目なし）</td><td class="num">31.3</td></tr>
+    <tr><td>絶対座標＋マスク特徴</td><td class="num">32.0</td></tr>
+    <tr class="me"><td>相対座標＋マスク特徴</td><td class="num">35.7</td></tr>
+  </table></div>
+  <p>この表から 3 つのことが読めます。</p>
+  <ul class="kp">
+    <li><b>座標を外すと 4.3 下がる</b>。見た目だけでは物体を分けきれない。</li>
+    <li><b>相対座標だけでも 31.3 出る</b>。見た目を一切見ずに、中心からのずれだけでマスクを描いている。つまり \(\theta_k\) は物体の<b>形と大きさ</b>を覚えている。実験のページで特徴を 0 にすると、牛の形のかたまりが中心に出ます。</li>
+    <li><b>絶対座標ではほとんど良くならない</b>。\(\theta_k\) が持っているのは「中心から見てどこまでが物体か」という、平行移動しても変わらない情報で、画像のどこにあるかではない、と CondInst は解釈しています。</li>
+  </ul>
+  <h3>8 × stride で割る理由</h3>
+  <p>相対座標の物差しは \(8 s_k\)、つまり P3 の点なら 64 画素、P4 なら 128 画素、P5 なら 256 画素が 1 です。大きい物体ほど粗い段の点に割り当てられやすいので、物差しを段で変えると、<b>大きい牛でも小さい牛でも「中心から 1 くらいまでが体」</b>のように、同じような値の重みで形を表せます。FCOS が段ごとに担当する物体の大きさを決めていた名残だと考えられます（RTMDet 自身は割り当てを動的に決めるので、段と大きさの対応は傾向にすぎません）。</p>
+</section>
+
+<section id="depth">
+  <h2><span class="q">問</span>なぜ 1 層（線形）ではだめで、3 層なのか</h2>
+  <p class="src">CondInst 表 1</p>
+  <p>相対座標を入れても、層が 1 つだけだと出力の対数オッズは</p>
+  <div class="eq"><div class="eqrow">$$\mathrm{logit}\ m_k(p) = a_k^{\top} r_k(p) + w_k^{\top} F(p) + b_k$$</div></div>
+  <p>で、座標の部分は<b>平面</b>です。平面は「片側を高く、反対側を低く」できるだけで、\(c_k\) のまわりだけを高くする「山」は作れません（図 2 の左）。位置で物体を囲えないので、YOLACT はあとから箱で切り抜いていました。</p>
+  <p>ReLU を 1 段はさめば、山が作れます。たとえば \(|u| = \relu(u) + \relu(-u)\) です。中間に 4 つ</p>
+  <div class="eq"><div class="eqrow">$$h_1 = \relu(r_x - a),\quad h_2 = \relu(-r_x - a),$$ $$h_3 = \relu(r_y - b),\quad h_4 = \relu(-r_y - b)$$</div></div>
+  <p>を作ると、\(h_1+h_2+h_3+h_4\) は「中心から幅 \(a\)・高さ \(b\) の箱の外に、どれだけはみ出しているか」になります。これを大きな負の重みで足し、見た目の「牛らしさ」を正の重みで足せば、<b>箱の中で、かつ牛らしい画素</b>だけが正になります（図 2 の右）。中間が 8 つあれば 8 本の直線で囲めるので、箱より細かい形も作れます。2 層目と 3 層目は、こうした「かつ」をなめらかに組み合わせる役です。</p>
+  <figure class="fig">
+    <svg viewBox="0 0 720 200" role="img" aria-label="線形と ReLU を挟んだ場合の違い">
+      <defs>
+        <pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="6" style="stroke:var(--shu)" stroke-width="2" opacity=".45"/></pattern>
+      </defs>
+      <g>
+        <rect x="10" y="20" width="220" height="150" class="bx"/>
+        <polygon points="10,170 10,92 230,48 230,170" fill="url(#hatch)"/>
+        <line x1="10" y1="92" x2="230" y2="48" style="stroke:var(--shu)" stroke-width="1.5"/>
+        <ellipse cx="80" cy="120" rx="34" ry="20" class="ln"/><ellipse cx="170" cy="104" rx="34" ry="20" class="ln"/>
+        <circle cx="80" cy="120" r="4" style="fill:var(--ink)"/>
+        <text x="16" y="38" font-size="11" font-weight="700">1 層（線形）</text>
+        <text x="16" y="190" font-size="10.5" style="fill:var(--muted)">境目は直線。片側が全部高くなる</text>
+      </g>
+      <g transform="translate(245,0)">
+        <rect x="10" y="20" width="220" height="150" class="bx"/>
+        <rect x="36" y="92" width="88" height="56" fill="url(#hatch)" style="stroke:var(--shu)" stroke-width="1.5"/>
+        <ellipse cx="80" cy="120" rx="34" ry="20" class="ln"/><ellipse cx="170" cy="104" rx="34" ry="20" class="ln"/>
+        <circle cx="80" cy="120" r="4" style="fill:var(--ink)"/>
+        <text x="16" y="38" font-size="11" font-weight="700">ReLU を挟む（座標だけ）</text>
+        <text x="16" y="190" font-size="10.5" style="fill:var(--muted)">中心のまわりの箱を作れる</text>
+      </g>
+      <g transform="translate(490,0)">
+        <rect x="10" y="20" width="220" height="150" class="bx"/>
+        <rect x="36" y="92" width="88" height="56" class="ln2"/>
+        <ellipse cx="80" cy="120" rx="34" ry="20" fill="url(#hatch)" style="stroke:var(--shu)" stroke-width="1.5"/>
+        <ellipse cx="170" cy="104" rx="34" ry="20" class="ln"/>
+        <circle cx="80" cy="120" r="4" style="fill:var(--ink)"/>
+        <text x="16" y="38" font-size="11" font-weight="700">＋見た目（かつ）</text>
+        <text x="16" y="190" font-size="10.5" style="fill:var(--muted)">箱の中で、牛らしい画素だけ</text>
+      </g>
+    </svg>
+    <figcaption><b>図 2</b>楕円は似た見た目の 2 頭、黒い点が担当の点 \(c_k\)、斜線がマスク（対数オッズが正）。説明のために手で作った重みの例で、学習した重みがこの形をしているわけではない。</figcaption>
+  </figure>
+  <div class="tablewrap"><table>
+    <caption>CondInst 表 1：マスクの頭の深さと幅（ResNet-50、マスク AP）</caption>
+    <thead><tr><th>深さ（幅 8）</th><th class="num">1</th><th class="num">2</th><th class="num">3</th><th class="num">4</th><th></th><th>幅（深さ 3）</th><th class="num">2</th><th class="num">4</th><th class="num">8</th><th class="num">16</th></tr></thead>
+    <tr><td>AP</td><td class="num">30.9</td><td class="num">35.5</td><td class="num">35.7</td><td class="num">35.7</td><td></td><td>AP</td><td class="num">34.1</td><td class="num">35.6</td><td class="num">35.7</td><td class="num">35.6</td></tr>
+  </table></div>
+  <p>1 層だけだと 30.9 で、2 層で一気に 35.5 に上がり、そこから先はほとんど変わりません。<b>「非線形が 1 段あるかどうか」が決定的</b>で、上の説明と合っています。幅も 4〜16 ならほぼ同じです。RTMDet-Ins はこの結果どおり、3 層・8 チャネルを使っています。</p>
+</section>
+
+<section id="small">
+  <h2><span class="q">問</span>なぜ 3 層・8 チャネル・169 個で足りるのか</h2>
+  <p class="src">CondInst 1 章・表 1・表 2、論文 3.4 節</p>
+  <p>Mask R-CNN のマスクの頭は、3×3・256 チャネルの畳み込みを 4 層重ねます。パラメータは 236 万個、14×14 の切り抜き 1 つあたりの積和は約 4.6 億回です。RTMDet-Ins の動的畳み込みは、1 画素あたり 152 回（重みの数と同じ）、640×640 の入力で 80×80 の画素に当てても 1 物体あたり約 97 万回で、<b>およそ 1/475</b> です。</p>
+  <p>こんなに小さくて済むのは、<b>「どの物体か」を外から渡している</b>からです。Mask R-CNN の頭は、切り抜いた絵の中で「真ん中の物体はどれで、隣の物体はどこか」を自分で見分けなければならず、広い受容野と大きな容量が要ります。動的畳み込みの頭は、その答えを \(\theta_k\)（何に、どんな形で反応するか）と \(r_k\)（中心からどれだけ離れているか）として受け取るので、画素ごとに「近くて、それらしいか」を判定するだけで済みます。CondInst も、1 つの物体のマスクだけを予測すればよいので学ぶことが減り、頭をとても軽くできる、と説明しています。</p>
+  <div class="tablewrap"><table>
+    <caption>CondInst 表 2：マスク特徴のチャネル数 \(C_{\mathrm{mask}}\)（マスク AP）</caption>
+    <thead><tr><th>\(C_{\mathrm{mask}}\)</th><th class="num">1</th><th class="num">2</th><th class="num">4</th><th class="num">8</th><th class="num">16</th></tr></thead>
+    <tr><td>AP</td><td class="num">34.8</td><td class="num">35.4</td><td class="num">35.5</td><td class="num">35.7</td><td class="num">35.5</td></tr>
+  </table></div>
+  <p>重いところは、物体の数によらず画像に 1 回だけ計算する<b>マスク特徴ヘッド</b>（P3〜P5 を混ぜて、3×3 を 4 層、最後に 8 チャネル）に寄せてあります。物体の数 \(K\) に比例するのは、169 個の数を使う軽い部分だけです。CondInst の計測では、100 物体のマスクの頭が 4.5 ms、Mask R-CNN の頭は 11.4 ms でした（V100）。</p>
+  <aside class="side"><b>注</b>手元の RTX 5070 では、動的畳み込みは 100 物体で約 1.0 ms、マスクを 640×640 に引き伸ばす方が 1.3 ms、1080p なら 6.5〜7 ms かかりました（<a href="/suiron#time">推論と実装</a>）。軽くなった後は、マスクを大きくする方が重いのです。</aside>
+</section>
+
+<section id="train">
+  <h2><span class="q">問</span>学習はどうするのか。なぜ損失が Dice なのか</h2>
+  <p class="src">論文 3.4 節、CondInst 2.3 節、実装 <code>loss_mask_by_feat</code></p>
+  <p>学習では、<a href="/wariate">割り当て</a>で正例になった<b>すべての点</b>が、自分の 169 個の数でマスクを作り、割り当てられた物体の正解マスクと比べられます。1 つの物体を何個もの点が担当するので、それぞれの点は「自分の位置から見た、その物体のマスク」を描けるように学びます。相対座標がその点からのずれなので、点が違っても同じ物体の同じマスクになるように学ぶわけです。</p>
+  <ul class="kp">
+    <li><b>解像度</b>：マスクは 1/8 で計算し、双線形補間で 2 倍して 1/4 にします。正解マスクは 4 画素おきに（2 画素目から）間引いて 1/4 にそろえます（<code>mask_loss_stride=4</code>）。</li>
+    <li><b>損失</b>：V-Net の形の Dice 損失（重み 2）。\(m\) を予測の確率、\(g\) を正解とすると
+      <div class="eq"><div class="eqrow">$$L_{\mathrm{Dice}} = 1 - \frac{2\sum_p m(p)\,g(p)}{\sum_p m(p)^2 + \sum_p g(p)^2}$$</div></div></li>
+    <li><b>勾配の行き先</b>：この損失の勾配は、169 個の数を作るカーネルの枝と、共通のマスク特徴ヘッドの両方（さらに neck と backbone）に流れます。重みを「作る側」が学ぶのが、動的畳み込みの学習です。</li>
+  </ul>
+  <p>Dice を使う理由は 2 つあります。一つは<b>前景と背景の不均衡</b>です。1 つの物体のマスクは、画像全体から見ればほとんどが背景なので、画素ごとの交差エントロピーは背景に引っぱられます。Dice は物体の面積で割った重なりなので、小さい物体でも大きい物体でも同じ重さで効きます。もう一つは CondInst が挙げている理由で、Focal Loss は最後の層のバイアスを「前景の確率が 0.01」になるよう特別に初期化する必要がありますが、<b>動的に作る重みにはその初期化ができない</b>からです。</p>
+  <p>推論では、NMS で残った最大 100 個の点だけについてマスクを計算するので、マスクの計算量は残った物体の数に比例します。</p>
+</section>
+
+<section id="family">
+  <h2><span class="no">08</span>動的畳み込みの仲間</h2>
+  <p class="src">Dynamic Filter Networks、HyperNetworks、CondConv、Dynamic Convolution、SE、Deformable ConvNets、SOLOv2、K-Net</p>
+  <p>「重みや計算の仕方が入力で変わる畳み込み」には、何を変えるかでいくつかの種類があります。</p>
+  <div class="tablewrap"><table>
+    <thead><tr><th>何を変えるか</th><th>例</th><th>単位</th></tr></thead>
+    <tr><td>重みを丸ごと作る</td><td>Dynamic Filter Networks（2016）、HyperNetworks（2017）</td><td>入力ごと</td></tr>
+    <tr class="me"><td>重みを丸ごと作る</td><td>CondInst・RTMDet-Ins（3 層）、SOLOv2（物体ごとのカーネル）、K-Net（カーネルを繰り返し更新）</td><td>物体ごと</td></tr>
+    <tr><td>用意した重みを混ぜる</td><td>CondConv（2019）、Dynamic Convolution（2020）：\(W(x) = \sum_j \pi_j(x)\,W_j\)</td><td>入力ごと</td></tr>
+    <tr><td>チャネルの重みだけ変える</td><td>SE（2018）、RTMDet の backbone のチャネル注意</td><td>入力ごと</td></tr>
+    <tr><td>見る場所を変える</td><td>Deformable ConvNets（2017）・v2（2019）</td><td>画素ごと</td></tr>
+  </table></div>
+  <p>RTMDet-Ins の中には、2 種類の動的な仕組みがあることになります。backbone の各 stage のチャネル注意（画像ごとに、チャネルの倍率だけを変える）と、マスクの動的畳み込み（物体ごとに、重みを丸ごと作る）です。「名前が似ているもの」にも注意します。<b>動的なラベル割り当ての「動的」は、学習のときの正例の選び方のことで、畳み込みとは関係ありません。</b></p>
+  <p>次のページでは、学習済みの重みで、169 個の数・相対座標・中心の位置を実際に動かして、ここまでの話を確かめます。</p>
+</section>
+</article>
+
+<nav class="pager"><a href="/wariate"><small>← 前へ</small>ラベル割り当てと損失</a><a class="next" href="/jikken"><small>次へ →</small>学習済みの重みで試す</a></nav>
+</main>
+<footer><div class="wrap">RTMDet を読む ・ 論文は Lyu ほか「RTMDet: An Empirical Study of Designing Real-Time Object Detectors」（<a href="https://arxiv.org/abs/2212.07784">arXiv:2212.07784</a> v2）。実装は mmdetection 3.3.0、実測は RTX 5070 と PyTorch 2.10 で行いました。論文の数字と、ここで測った数字は分けて書いています。<br>牛の写真：「Cattle in a Pasture」Alabama Extension（ACES・Justin Miller）、CC0 1.0、Wikimedia Commons。<br>関連：<a href="https://manabi-no-note.web.app/sentan/">先端技術ノート</a>（画像認識・LLM・GPU を論文の数式で）・<a href="https://kalman-note.web.app/">カルマンフィルタ・ノート</a></div></footer>
+<nav class="sister-sites" aria-label="姉妹サイト" style="clear:both;max-width:60rem;margin:2.5rem auto 1rem;padding:0 16px;font-size:13px;line-height:2;text-align:center;opacity:.75"><span style="margin-right:.4em">姉妹サイト：</span><a href="https://manabi-no-note.web.app/" style="color:inherit;margin:0 .6em;white-space:nowrap">学びのノート（AI・暗号・哲学・英語・数学）</a> <a href="https://ai-mure.web.app/" style="color:inherit;margin:0 .6em;white-space:nowrap">AIを群れで回す（Claude Code の力を引き出す設計図）</a> <a href="https://zaiya-ronbun.web.app/" style="color:inherit;margin:0 .6em;white-space:nowrap">在野で論文を書く（大学に行かずに書きやすい分野と投稿先）</a> <a href="https://hakase-cs.web.app/" style="color:inherit;margin:0 .6em;white-space:nowrap">社会人博士 CS 分野くらべ（34 分野の研究の難しさ）</a> <a href="https://kalman-note.web.app/" style="color:inherit;margin:0 .6em;white-space:nowrap">カルマンフィルタ・ノート（数式で導く状態推定）</a> <a href="https://ie-gpu.web.app/" style="color:inherit;margin:0 .6em;white-space:nowrap">GPU を家のサーバーにする（アプリのアイデアと家でやる理由）</a> <a href="https://api-zukan.web.app/" style="color:inherit;margin:0 .6em;white-space:nowrap">API ずかん（無料で使える Web API）</a> <a href="https://fukuoka-tsudoi.web.app/" style="color:inherit;margin:0 .6em;white-space:nowrap">福岡のつどい（勉強会・読書会・集まり）</a> <a href="https://seiho-kenzen.web.app/" style="color:inherit;margin:0 .6em;white-space:nowrap">生保の健全性くらべ（ソルベンシー・マージン比率・基礎利益）</a> <a href="https://bunka-shihon.web.app/" style="color:inherit;margin:0 .6em;white-space:nowrap">都道府県の文化資本くらべ（学歴・施設・ふるまいの統計）</a> <a href="https://shichoson-ranking.web.app/" style="color:inherit;margin:0 .6em;white-space:nowrap">市区町村ランキング（所得・平均年齢・人口）</a> <a href="https://bijutsukan-tanoshimu.web.app/" style="color:inherit;margin:0 .6em;white-space:nowrap">美術館を徹底的に楽しむ（見方の技・研究・全国の美術館）</a></nav><script async src="https://unei-dash.web.app/pv.js" data-site="rtmdet-note"></script>
+</body>
+</html>
