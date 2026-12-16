@@ -175,3 +175,11 @@ table.cm td.pick { background: var(--shu-soft); box-shadow: inset 0 0 0 2px var(
 table.cm td.pick input { color: var(--shu); font-weight: 700; }
 table.cm td.drop input { text-decoration: line-through; color: var(--muted); }
 table.cm td.who { font-size: 13px; color: var(--muted); }
+/* AP の実験（トップ） */
+.apgrid { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px 20px; align-items: start; }
+.apgrid svg { width: 100%; height: auto; display: block; max-width: 360px; }
+table.aptab { white-space: nowrap; }
+table.aptab td, table.aptab th { padding: 5px 6px; font-size: 12.5px; }
+table.aptab button.hm { font: inherit; font-size: 12.5px; background: transparent; border: 1px solid var(--rule); color: var(--muted); padding: 1px 8px; cursor: pointer; }
+table.aptab button.hm.hit { border-color: var(--shu); color: var(--shu); font-weight: 700; }
+@media (max-width: 720px) { .apgrid { grid-template-columns: minmax(0, 1fr); } }

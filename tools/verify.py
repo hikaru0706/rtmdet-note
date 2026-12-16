@@ -68,3 +68,21 @@ for K, d in G['mask_by_K'].items():
 
 L = json.loads((R.parent / 'public/lab/leak.json').read_text())['total']
 print('== 牛の実験 ==', L, ' 増え方 ×%.1f' % (L['nocoord_px'] / L['own_px']))
+
+# ---- トップの「AP とは何か」の例（pycocotools の COCOeval と同じ 101 点の補間） ----
+def ap101(hits, ngt):
+    c, P, R = 0, [], []
+    for i, h in enumerate(hits, 1):
+        c += h; P.append(c / i); R.append(c / ngt)
+    for i in range(len(P) - 2, -1, -1):  # 右から見て、それより右で一番高い適合率に置き換える
+        P[i] = max(P[i], P[i + 1])
+    tot = 0
+    for k in range(101):
+        idx = next((i for i, r in enumerate(R) if r >= k / 100), None)  # searchsorted(side='left') と同じ
+        tot += P[idx] if idx is not None else 0
+    return tot / 101
+
+
+print('== AP の例（101 点） ==')
+for hits, n in [((1, 1, 0, 1, 0), 3), ((0, 1, 1, 0, 1), 3), ((1, 1, 1, 0, 0), 3), ((1, 1, 0, 1, 0), 4), ((0, 0, 1, 1, 1), 3)]:
+    print(hits, '正解', n, 'AP', round(ap101(hits, n), 3))
