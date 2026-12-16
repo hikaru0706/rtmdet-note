@@ -1,0 +1,284 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FCOS：アンカーをやめて、点から 4 辺までの距離を出す｜RTMDet を読む</title>
+<meta name="description" content="RTMDet の頭の形のもとになった FCOS（Tian ほか 2019）を式と実験で読む。アンカーの何が困るのか、点ごとの 4 辺までの距離、どの点が正例になるか、FPN の段ごとに担当する大きさを決める理由、center-ness が要る理由。箱を動かして正例の点を見る実験と、公開の重み 2 つで center-ness を外すと AP75 が 0.85 から 0.44 に落ちる実測つき。">
+<link rel="canonical" href="https://rtmdet-note.web.app/fcos">
+<meta property="og:title" content="FCOS：アンカーをやめて、点から 4 辺までの距離を出す｜RTMDet を読む">
+<meta property="og:description" content="RTMDet の頭の形のもとになった FCOS（Tian ほか 2019）を式と実験で読む。アンカーの何が困るのか、点ごとの 4 辺までの距離、どの点が正例になるか、FPN の段ごとに担当する大きさを決める理由、center-ness が要る理由。箱を動かして正例の点を見る実験と、公開の重み 2 つで center-ness を外すと AP75 が 0.85 から 0.44 に落ちる実測つき。">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://rtmdet-note.web.app/fcos">
+<meta property="og:image" content="https://rtmdet-note.web.app/og.png">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=BIZ+UDPGothic:wght@400;700&family=BIZ+UDPMincho:wght@400;700&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.19.0/katex.min.css">
+<script defer src="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.19.0/katex.min.js"></script>
+<script defer src="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.19.0/contrib/auto-render.min.js" onload="renderMathInElement(document.body,{delimiters:[{left:'$$',right:'$$',display:true},{left:'\\(',right:'\\)',display:false}],throwOnError:false,macros:{'\\R':'\\mathbb{R}','\\relu':'\\operatorname{ReLU}','\\IoU':'\\mathrm{IoU}','\\CE':'\\operatorname{CE}'}})"></script>
+<link rel="stylesheet" href="/style.css">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="google-site-verification" content="Vni--_pF_s9ADA-xtSbt_DIjOcew5CdUhflgkWiizew">
+<meta property="og:site_name" content="RTMDet を読む">
+<meta property="og:locale" content="ja_JP">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "WebPage", "name": "FCOS：アンカーをやめて、点から 4 辺までの距離を出す｜RTMDet を読む", "url": "https://rtmdet-note.web.app/fcos", "inLanguage": "ja", "isPartOf": {"@type": "WebSite", "name": "RTMDet を読む", "url": "https://rtmdet-note.web.app/"}, "description": "RTMDet の頭の形のもとになった FCOS（Tian ほか 2019）を式と実験で読む。アンカーの何が困るのか、点ごとの 4 辺までの距離、どの点が正例になるか、FPN の段ごとに担当する大きさを決める理由、center-ness が要る理由。箱を動かして正例の点を見る実験と、公開の重み 2 つで center-ness を外すと AP75 が 0.85 から 0.44 に落ちる実測つき。"}</script>
+</head>
+<body>
+<header class="site"><div class="wrap"><a class="logo" href="/">RTMDet を読む<span>実時間の検出とインスタンス分割を、式と実装と実測で</span></a><nav><a href="/">トップ</a><a href="/fcos" aria-current="page">FCOS</a><a href="/kouzou">構造</a><a href="/wariate">割り当て</a><a href="/doteki">動的畳み込み</a><a href="/jikken">実験</a><a href="/kunren">学習</a><a href="/suiron">推論</a><a href="/bunken">文献</a></nav></div></header>
+<main class="wrap">
+<div class="hero">
+  <p class="eyebrow">前提 ・ FCOS（Tian, Shen, Chen, He 2019） ・ arXiv:1904.01355</p>
+  <h1>FCOS：アンカーをやめて、点から 4 辺までの距離を出す</h1>
+  <p class="lead">RTMDet の頭は、特徴マップの点ごとに「物体の 4 辺までの距離」を出します。この形を作ったのが FCOS です。RTMDet-Ins のマスクの枝のもとの CondInst も、FCOS にマスクの枝を足したものです（同じ著者）。このページでは、FCOS を論文の表、公開の実装、公開の学習済みの重みの実測で読みます。</p>
+</div>
+
+<div class="answer col"><b>先に答え</b>FCOS は、特徴マップの各点が<b>自分を含む物体の 4 辺までの距離を直接出す</b>検出器です。あらかじめ並べた箱（アンカー）を使いません。その代わりに 2 つの問題が出ます。重なった物体の中の点がどちらを担当するか（<b>あいまいさ</b>）と、物体の端の点が出す<b>質の悪い箱</b>です。FCOS は、前者を <b>FPN の段ごとに担当する大きさを決める</b>ことで、後者を <b>center-ness</b> で解きました。RTMDet は、点と距離の形を残し、この 2 つの解き方を動的な割り当てと IoU を目標にした点数に置き換えています。</div>
+
+<nav class="toc"><strong>目次</strong><ol>
+  <li><a href="#anchor">アンカーの何が困るのか</a></li>
+  <li><a href="#ltrb">点ごとに 4 辺までの距離</a></li>
+  <li><a href="#pos">どの点が正例になるか</a></li>
+  <li><a href="#fpn">なぜ FPN で大きさを分けるのか</a></li>
+  <li><a href="#lab1">箱を動かして見る</a></li>
+  <li><a href="#ctr">なぜ center-ness が要るのか</a></li>
+  <li><a href="#real">学習済みの重みで見る</a></li>
+  <li><a href="#train">学習の設定と結果</a></li>
+  <li><a href="#rtmdet">RTMDet に何が残ったか</a></li>
+</ol></nav>
+
+<article>
+<section id="anchor">
+  <h2><span class="q">問</span>アンカーとは何で、何が困るのか</h2>
+  <p class="src">FCOS 1 章</p>
+  <p>FCOS 以前の主な検出器（Faster R-CNN、SSD、YOLOv2・v3、RetinaNet）は、特徴マップの各点に<b>アンカー</b>と呼ぶ箱をあらかじめ何個か置きます。RetinaNet なら 3 つの大きさ × 3 つの縦横比で 1 点に 9 個です。ネットワークは各アンカーについて「物体か」と「どれだけずらせば物体の箱になるか」を出し、学習では正解の箱との IoU が高い（0.5 以上など）アンカーを正例にします。</p>
+  <p>FCOS の論文は、アンカーの弱点を 4 つ挙げています。</p>
+  <ol class="kp">
+    <li><b>設定に敏感</b>：アンカーの大きさ・縦横比・個数で精度が変わる。RetinaNet では COCO の AP が最大 4 ポイント動く。</li>
+    <li><b>形が固定</b>：形の変わった物体、特に小さい物体に合わせにくい。新しい課題では物体の大きさに合わせて作り直す必要がある。</li>
+    <li><b>数が多すぎる</b>：短辺 800 の画像で FPN を使うと 18 万個以上。ほとんどが負例になり、正例と負例の数の偏りが大きくなる。</li>
+    <li><b>計算が面倒</b>：学習のたびに、すべてのアンカーと正解の箱の IoU を計算して対応づける必要がある。</li>
+  </ol>
+  <p>FCOS の問いは、意味的分割のように<b>画素（点）ごとの予測だけで検出もできないか</b>、です。</p>
+</section>
+
+<section id="ltrb">
+  <h2><span class="no">02</span>点ごとに 4 辺までの距離</h2>
+  <p class="src">FCOS 3.1 節・式 (1)</p>
+  <figure class="fig">
+    <svg viewBox="0 0 720 200" role="img" aria-label="点から 4 辺までの距離">
+      <defs><marker id="fa" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--shu)"/></marker></defs>
+      <rect class="bx" x="40" y="20" width="300" height="160"/>
+      <text x="44" y="15" font-size="11" class="mono">(x₀, y₀)</text><text x="300" y="196" font-size="11" class="mono">(x₁, y₁)</text>
+      <circle cx="150" cy="80" r="5" style="fill:var(--ink)"/><text x="158" y="96" font-size="11">点 (x, y)</text>
+      <path d="M145,80 L42,80" style="stroke:var(--shu)" stroke-width="1.6" marker-end="url(#fa)"/><text x="88" y="74" font-size="13" class="shu">l*</text>
+      <path d="M155,80 L338,80" style="stroke:var(--shu)" stroke-width="1.6" marker-end="url(#fa)"/><text x="240" y="74" font-size="13" class="shu">r*</text>
+      <path d="M150,75 L150,22" style="stroke:var(--shu)" stroke-width="1.6" marker-end="url(#fa)"/><text x="156" y="52" font-size="13" class="shu">t*</text>
+      <path d="M150,85 L150,178" style="stroke:var(--shu)" stroke-width="1.6" marker-end="url(#fa)"/><text x="156" y="140" font-size="13" class="shu">b*</text>
+      <text x="380" y="52" font-size="12">アンカー：1 点に 9 個の箱</text>
+      <text x="380" y="70" font-size="12" style="fill:var(--muted)">「箱をどれだけずらすか」を出す</text>
+      <text x="380" y="118" font-size="12">FCOS：1 点に 1 組の距離</text>
+      <text x="380" y="136" font-size="12" style="fill:var(--muted)">「4 辺までどれだけあるか」を出す</text>
+    </svg>
+    <figcaption><b>図 1</b>点 \((x, y)\) が物体の箱の中にあれば、その点は左・上・右・下の辺までの距離 \((l^*, t^*, r^*, b^*)\) を学ぶ。</figcaption>
+  </figure>
+  <p>特徴マップの段 \(i\) の点 \((x, y)\) は、入力の画像では \((\lfloor s/2 \rfloor + xs,\ \lfloor s/2 \rfloor + ys)\) の位置にあると考えます（\(s\) はその段の stride。受容野の中心あたり）。この点が正解の箱 \((x_0, y_0, x_1, y_1)\) の中にあれば、目標は 4 辺までの距離です。</p>
+  <div class="eq"><div class="eqrow">$$l^* = x - x_0,$$ $$t^* = y - y_0,$$ $$r^* = x_1 - x,$$ $$b^* = y_1 - y$$</div></div>
+  <p>距離は必ず正なので、出力に \(\exp\) をかけて \((0, \infty)\) に写します。FPN の段どうしで頭を共有するため、段ごとに担当する大きさの違いを、学習できる倍率 \(s_i\) を使って \(\exp(s_i x)\) で吸収します。のちの改良版では、距離の目標を stride で割って正規化しました（表 3 の「Normalization」）。</p>
+  <p>出力は 1 点あたり、80 クラスの点数（クラスごとの 2 値分類）、4 つの距離、後で見る center-ness 1 つの合計 85 個です。アンカー 9 個なら \(9\times(80+4) = 756\) 個なので、center-ness を除けば<b>出力は 9 分の 1</b> です。800×1344 の入力なら、点は P3〜P7 で 22,400 個で、アンカー 9 個なら約 20 万個になります。</p>
+  <p>もう一つの違いは、<b>箱の中の点をすべて正例として使える</b>ことです。アンカーは、IoU が十分高いものしか正例にしません。論文は、回帰を学ぶ前景の点を多く使えることが、アンカーの方式より精度が上がった理由の一つだろうと述べています。</p>
+</section>
+
+<section id="pos">
+  <h2><span class="q">問</span>どの点が正例になるのか</h2>
+  <p class="src">FCOS 3.1・3.2 節、mmdetection 3.3.0 <code>FCOSHead._get_targets_single</code></p>
+  <p>ある段のある点が正例になる条件は、次の 2 つです。</p>
+  <ol class="kp">
+    <li><b>正解の箱の中にある</b>（\(\min(l^*, t^*, r^*, b^*) > 0\)）。</li>
+    <li><b>その段の担当の大きさに合う</b>（\(m_{i-1} \le \max(l^*, t^*, r^*, b^*) \le m_i\)。次の節）。</li>
+  </ol>
+  <p>両方を満たす正解が 2 つ以上あれば（<b>あいまいな点</b>）、<b>面積の小さい方</b>を担当にします。小さい物体は担当できる点が少ないので、そちらを優先するわけです。どれも満たさなければ背景です。</p>
+  <p>あとで加わった改良版では、1 の条件を厳しくして、<b>箱の中心から 1.5 stride の範囲</b>（箱からはみ出す部分は切る）だけを候補にします（center sampling、mmdetection の <code>center_sample_radius=1.5</code>）。物体の端の点を、最初から正例にしないということです。</p>
+  <p>損失は、分類が Focal Loss、箱が IoU 損失（UnitBox。改良版は GIoU 損失）です。どちらも正例の数 \(N_{\mathrm{pos}}\) で割ります。</p>
+  <div class="eq"><div class="eqrow">$$L = \frac{1}{N_{\mathrm{pos}}}\sum_{x,y} L_{\mathrm{cls}}(p_{x,y}, c^*_{x,y})\ +$$ $$\frac{\lambda}{N_{\mathrm{pos}}}\sum_{x,y} \mathbb{1}_{\{c^*_{x,y} > 0\}}\, L_{\mathrm{reg}}(t_{x,y}, t^*_{x,y})$$ $$\lambda = 1$$</div></div>
+  <p>\(p_{x,y}\) は点の分類の点数、\(c^*_{x,y}\) は正解のクラス（背景は 0）、\(t_{x,y}\) は予測した 4 つの距離です。正例の点だけが箱の損失に入ります。</p>
+</section>
+
+<section id="fpn">
+  <h2><span class="q">問</span>なぜ FPN の段ごとに担当する大きさを決めるのか</h2>
+  <p class="src">FCOS 3.2 節・表 1・表 2</p>
+  <p>点ごとに予測する方式には、2 つの心配がありました。</p>
+  <ul class="kp">
+    <li><b>取りこぼし</b>：stride が大きい（16 など）と、小さい物体の中に点が 1 つも入らず、どうやっても見つけられない物体が出るのではないか。</li>
+    <li><b>あいまいさ</b>：重なった物体の中の点は、どちらの箱を出せばよいのか。</li>
+  </ul>
+  <p>FCOS は、P3〜P7 の 5 つの段（stride 8・16・32・64・128）を使い、段ごとに<b>担当する距離の範囲</b>を決めます。アンカーの方式が段ごとにアンカーの大きさを変えるのに対し、FCOS は回帰する距離の範囲を直接制限します。</p>
+  <div class="tablewrap"><table>
+    <thead><tr><th>段</th><th class="num">P3</th><th class="num">P4</th><th class="num">P5</th><th class="num">P6</th><th class="num">P7</th></tr></thead>
+    <tr><td>stride</td><td class="num">8</td><td class="num">16</td><td class="num">32</td><td class="num">64</td><td class="num">128</td></tr>
+    <tr class="me"><td>\(\max(l^*,t^*,r^*,b^*)\) の範囲</td><td class="num">0〜64</td><td class="num">64〜128</td><td class="num">128〜256</td><td class="num">256〜512</td><td class="num">512〜</td></tr>
+  </table></div>
+  <p>重なりは大きさのかなり違う物体の間で起きることが多いので、大きさで段を分けると、重なった 2 つの物体は別々の段に行きます。論文の集計（COCO minival）は次のとおりです。</p>
+  <div class="tablewrap"><table>
+    <caption>表 1：取りこぼさずに済む上限の再現率（BPR）</caption>
+    <thead><tr><th>方法</th><th>FPN</th><th class="num">BPR</th></tr></thead>
+    <tr><td>RetinaNet（IoU 0.5 以上のアンカーだけを正例に）</td><td>あり</td><td class="num">86.82%</td></tr>
+    <tr><td>RetinaNet（正解ごとに IoU が最大のアンカーも、0.4 以上なら正例に。Detectron の公式）</td><td>あり</td><td class="num">90.92%</td></tr>
+    <tr><td>RetinaNet（同じく、IoU がいくら低くても正例に）</td><td>あり</td><td class="num">99.23%</td></tr>
+    <tr><td>FCOS</td><td>なし（P4 だけ）</td><td class="num">95.55%</td></tr>
+    <tr class="me"><td>FCOS</td><td>あり</td><td class="num">98.40%</td></tr>
+  </table></div>
+  <div class="tablewrap"><table>
+    <caption>表 2：正例のうち、あいまいな点の割合</caption>
+    <thead><tr><th>FPN</th><th class="num">あいまいな点</th><th class="num">うち、違うクラスの物体の重なり</th></tr></thead>
+    <tr><td>なし（P4 だけ）</td><td class="num">23.16%</td><td class="num">17.84%</td></tr>
+    <tr class="me"><td>あり</td><td class="num">7.14%</td><td class="num">3.75%</td></tr>
+  </table></div>
+  <p>同じクラスの物体どうしの重なりは、どちらの箱を出しても「そのクラスの物体」として正しいので、困るのは違うクラスの重なりだけです。それは FPN を使うと 3.75% まで減ります。取りこぼしの心配も、FPN で BPR 98.40% と、公式の RetinaNet より高くなりました。</p>
+</section>
+
+<section id="lab1">
+  <h2><span class="no">05</span>箱を動かして見る</h2>
+  <p>2 つの正解の箱を動かすと、選んだ段のどの点が正例になるかが変わります。朱の点が A、藍の点が B の正例で、黒い輪はあいまいな点（面積の小さい方に決めた点）です。下の表は全段の集計です。</p>
+  <div class="lab" id="fg">
+    <canvas id="fg-cv" aria-label="2 つの箱と正例の点"></canvas>
+    <div class="bar">
+      <span class="seg" role="group" aria-label="段">
+        <button data-lv="0" aria-pressed="true">P3</button><button data-lv="1" aria-pressed="false">P4</button><button data-lv="2" aria-pressed="false">P5</button><button data-lv="3" aria-pressed="false">P6</button><button data-lv="4" aria-pressed="false">P7</button>
+      </span>
+      <label><input type="checkbox" id="fg-fpn" checked> FPN（段ごとの大きさの制限）</label>
+      <label><input type="checkbox" id="fg-cs"> center sampling</label>
+      <label><input type="checkbox" id="fg-ctr" checked> center-ness を濃さで</label>
+    </div>
+    <div class="bar">
+      <button class="plain" id="fg-same">同じ大きさで重ねる</button>
+      <button class="plain" id="fg-reset">はじめの配置</button>
+    </div>
+    <div class="tablewrap"><table style="white-space:nowrap">
+      <thead><tr><th>段</th><th class="num">stride</th><th class="num">担当の距離</th><th class="num">A の正例</th><th class="num">B の正例</th><th class="num">あいまい</th></tr></thead>
+      <tbody id="fg-tab"></tbody>
+    </table></div>
+  </div>
+  <ul class="kp">
+    <li><b>箱の中をドラッグ</b>で移動、<b>右下の四角</b>で大きさを変えます。画面は 640×480 の入力のつもりです。</li>
+    <li><b>はじめの配置</b>：大きい A（300×230）は P5 と P6 だけ、小さい B（110×90）は P3 と P4 だけに正例があります。重なっているのに、あいまいな点は 0 です。大きさの違う物体は別の段に分かれるからです。</li>
+    <li><b>FPN を外す</b>（P4 だけで大きさの制限なし）と、A の正例は 250 点に増え、重なりの中にあいまいな点が出ます。</li>
+    <li><b>同じ大きさで重ねる</b>と、同じ段に両方が来るので、FPN ありでも P5 で正例の 14% があいまいになります（FPN なしなら 20%）。表 2 の「FPN でも残る 7%」はこういう場合です。</li>
+    <li><b>center sampling</b> を入れると、正例は中心の近くだけになります（はじめの配置で A は 55 点から 9 点、B は 42 点から 12 点）。</li>
+  </ul>
+</section>
+
+<section id="ctr">
+  <h2><span class="q">問</span>なぜ center-ness が要るのか</h2>
+  <p class="src">FCOS 3.3 節・式 (3)・表 4・表 3</p>
+  <p>FPN を入れても、まだアンカーの方式との差がありました。論文は、その原因を<b>物体の中心から遠い点が出す質の悪い箱</b>だと見ています。箱の端の点は物体の一部しか見ていないので、反対側の辺までの距離をうまく当てられません。それでも分類の点数は高いので、NMS で生き残ってしまいます。</p>
+  <p>そこで、分類の枝と並べて 1 層の枝を足し、点が物体の中心からどれだけずれているかを 0〜1 で予測させます。</p>
+  <div class="eq"><div class="eqrow">$$\mathrm{centerness}^* = \sqrt{\frac{\min(l^*, r^*)}{\max(l^*, r^*)} \times \frac{\min(t^*, b^*)}{\max(t^*, b^*)}}$$</div></div>
+  <p>中心で 1、辺に近づくほど 0 に近づきます。平方根は、減り方をゆるめるためです。</p>
+  <div class="tablewrap"><table>
+    <caption>縦は中心のまま、横だけずらした点の center-ness</caption>
+    <thead><tr><th>左の辺からの位置（幅に対して）</th><th class="num">50%（中心）</th><th class="num">25%</th><th class="num">10%</th></tr></thead>
+    <tr><td>平方根なし</td><td class="num">1.000</td><td class="num">0.333</td><td class="num">0.111</td></tr>
+    <tr class="me"><td>平方根あり</td><td class="num">1.000</td><td class="num">0.577</td><td class="num">0.333</td></tr>
+  </table></div>
+  <p>学習では、正例の点について 2 値の交差エントロピーで学ばせます。推論では、<b>分類の点数に center-ness をかけた値</b>で箱を並べます。端の点の箱は点数が下がり、NMS で消えやすくなります。新しい設定値（ハイパーパラメータ）は増えません。</p>
+  <div class="tablewrap"><table>
+    <caption>表 4：center-ness の効き目（ResNet-50、COCO minival、AP）</caption>
+    <thead><tr><th></th><th class="num">AP</th><th class="num">AP75</th></tr></thead>
+    <tr><td>なし</td><td class="num">33.5</td><td class="num">35.2</td></tr>
+    <tr><td>予測した距離から center-ness を計算</td><td class="num">33.5</td><td class="num">35.1</td></tr>
+    <tr class="me"><td>center-ness の枝で予測</td><td class="num">37.1</td><td class="num">39.8</td></tr>
+  </table></div>
+  <p>center-ness の枝で 33.5 から 37.1 になり、アンカーの RetinaNet（35.9）を超えました。予測した距離から計算しても効かないので、別の枝で学ばせることが要る、というのが論文の結論です。</p>
+  <p>論文の提出後に加わった改良は、表 3 に積み上げで載っています（ResNet-50、minival、AP）。</p>
+  <div class="tablewrap"><table>
+    <thead><tr><th>足したもの</th><th class="num">AP</th></tr></thead>
+    <tr><td>FCOS（GN・NMS 0.6）</td><td class="num">37.1</td></tr>
+    <tr><td>＋center-ness を回帰の枝に移す</td><td class="num">37.4</td></tr>
+    <tr><td>＋center sampling（中心の近くだけを正例に）</td><td class="num">38.1</td></tr>
+    <tr><td>＋GIoU 損失</td><td class="num">38.3</td></tr>
+    <tr class="me"><td>＋距離の目標を stride で正規化</td><td class="num">38.6</td></tr>
+  </table></div>
+  <p>論文は、RetinaNet の 2 つの IoU のしきい値（正例と負例を分ける）も質の悪い予測を抑える働きをしていて、center-ness と両方使うとさらに良い、と書いています。center sampling がそれに当たります。</p>
+</section>
+
+<section id="real">
+  <h2><span class="no">07</span>学習済みの重みで見る</h2>
+  <p class="src">mmdetection 3.3.0 の公開の重み 2 つ、<a href="/jikken">実験のページ</a>と同じ牛の写真（1120×400）</p>
+  <p>公開の FCOS（ResNet-50、COCO）を 2 つ使います。<b>論文の版</b>（<code>fcos_r50-caffe_fpn_gn-head_1x</code>、COCO AP 36.6）は、箱の中の点をすべて正例にして学習したものです。<b>改良版</b>（center sampling・stride での正規化・center-ness を回帰の枝に・GIoU、AP 38.7）は、中心の近くだけを正例にして学習しています。</p>
+  <div class="lab" id="fr">
+    <canvas id="fr-cv" aria-label="牛の写真と FCOS の点数"></canvas>
+    <div class="bar">
+      <span class="seg" role="group" aria-label="重み">
+        <button data-m="paper" aria-pressed="true">論文の版</button><button data-m="improved" aria-pressed="false">改良版</button>
+      </span>
+      <span class="seg" role="group" aria-label="段">
+        <button data-rl="0" aria-pressed="true">P3</button><button data-rl="1" aria-pressed="false">P4</button><button data-rl="2" aria-pressed="false">P5</button>
+      </span>
+    </div>
+    <div class="bar">
+      <span class="seg" role="group" aria-label="表示">
+        <button data-map="cow" aria-pressed="false">牛の点数</button><button data-map="ctr" aria-pressed="false">center-ness</button><button data-map="prod" aria-pressed="true">点数×center-ness</button>
+      </span>
+    </div>
+    <p class="read" id="fr-read">読み込み中…</p>
+  </div>
+  <p>藍のマスが、その段の点の値です（濃いほど大きい）。実線の箱は、その段の点から出た最終の検出（点数×center-ness が 0.3 以上）です。</p>
+  <ul class="kp">
+    <li><b>担当の段</b>：写真の牛は幅 80〜130 画素なので、中心から辺までの最大の距離はたいてい 64 以下です。そのため、検出のほとんどは P3 から、大きめの牛だけが P4 から出ます（論文の版で 10 頭のうち P3 が 8・P4 が 2、改良版で 11 頭のうち P3 が 10・P4 が 1）。</li>
+    <li><b>点数の広がり方</b>：「牛の点数」を見ると、論文の版は牛の体全体で点数が高く、0.05 を超える点は 3 段で 1,749 個あります。改良版は中心の近くに集まり、976 個です。学習で正例にした範囲の違いが、そのまま点数の広がりに出ています。</li>
+    <li><b>center-ness</b>：どちらの版も、牛の中心で高く、端で低くなります。</li>
+  </ul>
+  <p>center-ness が本当に箱の質の悪い点を抑えているかを、AP で確かめました。正解の箱の代わりに、実験のページの RTMDet-Ins-tiny が同じ写真で見つけた 14 頭を<b>仮の正解</b>にし、推論で center-ness をかける場合とかけない場合を比べます（学習は同じ重みのまま、推論だけを変えています）。</p>
+  <div class="tablewrap"><table>
+    <caption>仮の正解（RTMDet-Ins-tiny の 14 頭）に対する、この 1 枚の AP</caption>
+    <thead><tr><th>重み</th><th>並べる点数</th><th class="num">AP50</th><th class="num">AP75</th></tr></thead>
+    <tr><td rowspan="2">論文の版</td><td>分類の点数だけ</td><td class="num">0.778</td><td class="num">0.435</td></tr>
+    <tr class="me"><td>点数×center-ness</td><td class="num">0.865</td><td class="num">0.851</td></tr>
+    <tr><td rowspan="2">改良版</td><td>分類の点数だけ</td><td class="num">0.957</td><td class="num">0.902</td></tr>
+    <tr><td>点数×center-ness</td><td class="num">0.960</td><td class="num">0.904</td></tr>
+  </table></div>
+  <p>論文の版では、center-ness を外すと AP75 が 0.851 から 0.435 に落ちます。箱の中の点をすべて正例にして学習したので、牛の端の点も分類の点数が高く、その点が出したずれた箱が NMS で残ってしまうのです。center-ness をかけると、それが中心の点の箱に置き換わります。表 4 の 33.5 → 37.1 が、1 枚の写真でも見えるわけです。</p>
+  <p>改良版では、center-ness の有無でほとんど変わりません。center sampling で中心の近くだけを正例にしたので、<b>端の点の分類の点数が最初から低く</b>、center-ness の仕事がほぼ残っていないのです。「箱の質を点数に入れる」ことは、別の枝でも、正例の選び方でもできます。この見方が、center-ness をやめて分類の点数そのものに IoU を学ばせる GFL や RTMDet につながります。</p>
+  <div class="note"><b>注意</b>1 枚の写真で、正解は別のモデルの出力で代用しています。AP の絶対値は COCO の値と比べられません。見ているのは、同じ重みで推論のしかただけを変えたときの差です。</div>
+</section>
+
+<section id="train">
+  <h2><span class="no">08</span>学習の設定と結果</h2>
+  <p class="src">FCOS 4 章・表 3・表 5</p>
+  <ul class="kp">
+    <li><b>頭</b>：分類と回帰のそれぞれに 3×3 の畳み込みを 4 層。FPN の全段で共有し、新しく足した層には Group Normalization（GN）を入れる。P6・P7 は C5 ではなく P5 から作る。</li>
+    <li><b>学習</b>：ResNet-50、SGD で 9 万回、学習率 0.01、バッチ 16、6 万回と 8 万回で 1/10、重み減衰 0.0001、モメンタム 0.9。入力は短辺 800・長辺 1333 以下。</li>
+    <li><b>推論</b>：点数 0.05 より大きい点の箱を出し、NMS。後処理の設定は RetinaNet と同じ。</li>
+  </ul>
+  <p>RetinaNet と同じ条件（GN なし、P6・P7 も C5 から）でも、FCOS は 36.3 と RetinaNet の 35.9 を上回りました（表 3）。test-dev では、ResNet-101-FPN で同じ backbone の RetinaNet を 2.4 上回り、ResNeXt-64x4d-101-FPN で 43.2 です（表 5）。</p>
+</section>
+
+<section id="rtmdet">
+  <h2><span class="q">問</span>RTMDet に何が残り、何が変わったのか</h2>
+  <p class="src">RTMDet 論文、mmdetection 3.3.0 の <code>RTMDetHead</code>・<code>RTMDetInsSepBNHead</code></p>
+  <div class="tablewrap"><table>
+    <thead><tr><th></th><th>FCOS</th><th>RTMDet</th></tr></thead>
+    <tr><td>予測の単位</td><td>点（P3〜P7）</td><td>点（P3〜P5）</td></tr>
+    <tr><td>点の位置</td><td>セルの中心（mmdetection の <code>offset=0.5</code>）</td><td>セルの左上（<code>offset=0</code>）</td></tr>
+    <tr><td>箱</td><td>4 辺までの距離。\(\exp(s_i x)\)、改良版は stride で正規化</td><td>4 辺までの距離 × stride（tiny・s は線形、m・l・x は \(\exp\)、Ins は ReLU）</td></tr>
+    <tr><td>正例の候補</td><td>箱の中（改良版は中心から 1.5 stride）</td><td>箱の中。中心からの距離は柔らかいコスト \(10^{d-3}\)（目安は 3 stride）</td></tr>
+    <tr><td>どの段で担当するか</td><td>段ごとに距離の範囲を固定</td><td>決めない。コスト行列から動的に選ぶ（dynamic k）</td></tr>
+    <tr><td>あいまいな点</td><td>面積の小さい物体へ</td><td>コストの小さい物体へ</td></tr>
+    <tr><td>箱の良さ</td><td>center-ness をかける</td><td>分類の点数そのもの（IoU を目標にする QFL）</td></tr>
+    <tr><td>損失</td><td>Focal＋IoU（改良版は GIoU）＋center-ness</td><td>QFL＋GIoU×2（Ins は＋Dice×2）</td></tr>
+    <tr><td>頭</td><td>全段で共有、GN</td><td>畳み込みは全段で共有、BN は段ごと</td></tr>
+  </table></div>
+  <p>点から 4 辺までの距離を出す形は、ほぼそのまま残っています。RTMDet の箱の枝の「出力 × stride」は、表 3 の「stride で正規化」をそのまま使った形です。一方で、正例の選び方は大きく変わりました。FCOS は「箱の中で、段の担当の大きさに合う点」という<b>固定の規則</b>でしたが、RTMDet は今の予測の良さから選ぶ<b>動的な割り当て</b>です（<a href="/wariate">ラベル割り当て</a>）。その間をつないだのが、FCOS と RetinaNet の差の原因は割り当てだと示した ATSS です（<a href="/bunken">文献</a>）。</p>
+  <p>RTMDet-Ins の相対座標の物差し \(8 \times \mathrm{stride}\)（<a href="/doteki#coord">動的畳み込み</a>）は、P3・P4・P5 で 64・128・256 画素です。これは FCOS の P3〜P5 の担当の距離の上限 \(m_3, m_4, m_5\) と同じ値です。FCOS では段ごとに担当する物体の大きさが決まっていたので、その大きさで座標を割れば、どの段の物体でも「中心から 1 くらいまでが体」にそろいます。</p>
+</section>
+</article>
+<script defer src="/lab/fcos.js"></script>
+
+<nav class="pager"><a href="/"><small>← 前へ</small>全体像</a><a class="next" href="/kouzou"><small>次へ →</small>構造</a></nav>
+</main>
+<footer><div class="wrap">RTMDet を読む ・ 論文は Lyu ほか「RTMDet: An Empirical Study of Designing Real-Time Object Detectors」（<a href="https://arxiv.org/abs/2212.07784">arXiv:2212.07784</a> v2）。実装は mmdetection 3.3.0、実測は RTX 5070 と PyTorch 2.10 で行いました。論文の数字と、ここで測った数字は分けて書いています。<br>牛の写真：「Cattle in a Pasture」Alabama Extension（ACES・Justin Miller）、CC0 1.0、Wikimedia Commons。<br>関連：<a href="https://manabi-no-note.web.app/sentan/">先端技術ノート</a>（画像認識・LLM・GPU を論文の数式で）・<a href="https://kalman-note.web.app/">カルマンフィルタ・ノート</a></div></footer>
+<nav class="sister-sites" aria-label="姉妹サイト" style="clear:both;max-width:60rem;margin:2.5rem auto 1rem;padding:0 16px;font-size:13px;line-height:2;text-align:center;opacity:.75"><span style="margin-right:.4em">姉妹サイト：</span><a href="https://manabi-no-note.web.app/" style="color:inherit;margin:0 .6em;white-space:nowrap">学びのノート（AI・暗号・哲学・英語・数学）</a> <a href="https://ai-mure.web.app/" style="color:inherit;margin:0 .6em;white-space:nowrap">AIを群れで回す（Claude Code の力を引き出す設計図）</a> <a href="https://zaiya-ronbun.web.app/" style="color:inherit;margin:0 .6em;white-space:nowrap">在野で論文を書く（大学に行かずに書きやすい分野と投稿先）</a> <a href="https://hakase-cs.web.app/" style="color:inherit;margin:0 .6em;white-space:nowrap">社会人博士 CS 分野くらべ（34 分野の研究の難しさ）</a> <a href="https://kalman-note.web.app/" style="color:inherit;margin:0 .6em;white-space:nowrap">カルマンフィルタ・ノート（数式で導く状態推定）</a> <a href="https://ie-gpu.web.app/" style="color:inherit;margin:0 .6em;white-space:nowrap">GPU を家のサーバーにする（アプリのアイデアと家でやる理由）</a> <a href="https://api-zukan.web.app/" style="color:inherit;margin:0 .6em;white-space:nowrap">API ずかん（無料で使える Web API）</a> <a href="https://fukuoka-tsudoi.web.app/" style="color:inherit;margin:0 .6em;white-space:nowrap">福岡のつどい（勉強会・読書会・集まり）</a> <a href="https://seiho-kenzen.web.app/" style="color:inherit;margin:0 .6em;white-space:nowrap">生保の健全性くらべ（ソルベンシー・マージン比率・基礎利益）</a> <a href="https://bunka-shihon.web.app/" style="color:inherit;margin:0 .6em;white-space:nowrap">都道府県の文化資本くらべ（学歴・施設・ふるまいの統計）</a> <a href="https://shichoson-ranking.web.app/" style="color:inherit;margin:0 .6em;white-space:nowrap">市区町村ランキング（所得・平均年齢・人口）</a> <a href="https://bijutsukan-tanoshimu.web.app/" style="color:inherit;margin:0 .6em;white-space:nowrap">美術館を徹底的に楽しむ（見方の技・研究・全国の美術館）</a></nav><script async src="https://unei-dash.web.app/pv.js" data-site="rtmdet-note"></script>
+</body>
+</html>

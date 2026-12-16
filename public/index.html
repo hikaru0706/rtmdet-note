@@ -26,7 +26,7 @@
 <script type="application/ld+json">{"@context": "https://schema.org", "@type": "WebSite", "name": "RTMDet を読む", "url": "https://rtmdet-note.web.app/", "inLanguage": "ja", "description": "物体検出器 RTMDet（Lyu ほか 2022）と RTMDet-Ins を論文の式・mmdetection の実装・RTX 5070 での実測で読むノート。大きなカーネルの基本ブロック、BN だけ分けるヘッド、動的ソフトラベル割り当て、そして「なぜマスクの重みを物体ごとに作るのか（動的畳み込み）」を、学習済みの重みで動かして確かめる。"}</script>
 </head>
 <body>
-<header class="site"><div class="wrap"><a class="logo" href="/">RTMDet を読む<span>実時間の検出とインスタンス分割を、式と実装と実測で</span></a><nav><a href="/" aria-current="page">トップ</a><a href="/kouzou">構造</a><a href="/wariate">割り当て</a><a href="/doteki">動的畳み込み</a><a href="/jikken">実験</a><a href="/kunren">学習</a><a href="/suiron">推論</a><a href="/bunken">文献</a></nav></div></header>
+<header class="site"><div class="wrap"><a class="logo" href="/">RTMDet を読む<span>実時間の検出とインスタンス分割を、式と実装と実測で</span></a><nav><a href="/" aria-current="page">トップ</a><a href="/fcos">FCOS</a><a href="/kouzou">構造</a><a href="/wariate">割り当て</a><a href="/doteki">動的畳み込み</a><a href="/jikken">実験</a><a href="/kunren">学習</a><a href="/suiron">推論</a><a href="/bunken">文献</a></nav></div></header>
 <main class="wrap">
 <div class="hero">
   <p class="eyebrow">arXiv:2212.07784 ・ Lyu, Zhang, Huang, Zhou, Wang, Liu, Zhang, Chen (2022)</p>
@@ -162,6 +162,8 @@
   <h2><span class="no">04</span>「なぜ」の一覧</h2>
   <p>このノートは、各ページを「なぜその選択なのか」という問いで組んでいます。気になる問いから読んでもかまいません。</p>
   <ol class="why">
+    <li><a href="/fcos#anchor">なぜアンカーをやめて、点から 4 辺までの距離を出すのか（FCOS）</a><span>アンカーの大きさと縦横比で AP が 4 ポイント動き、数も 18 万個を超える。点なら 1 点に 1 組で済む。</span></li>
+    <li><a href="/fcos#ctr">なぜ FCOS には center-ness が要ったのか</a><span>物体の端の点が出すずれた箱が、点数だけでは NMS で残る。公開の重みで外すと AP75 が 0.85 から 0.44 に。</span></li>
     <li><a href="/kouzou#large">なぜ 3×3 ではなく、5×5 の depthwise 畳み込みなのか</a><span>受容野は広がるのに、パラメータは 5×5 の普通の畳み込みの約 1/20。7×7 は遅くなる。</span></li>
     <li><a href="/kouzou#width">なぜブロックを減らして、幅を増やすのか</a><span>GPU は層を順にしか進めない。深さは時間に効き、幅は並列で吸収できる。</span></li>
     <li><a href="/kouzou#head">なぜ重みは共有して、BN だけ段ごとに分けるのか</a><span>段ごとに特徴の平均と分散が違う。BN は推論では畳み込みに畳み込めるので、分けても速さは同じ。</span></li>
@@ -182,6 +184,7 @@
 <section id="pages">
   <h2><span class="no">05</span>ページの順</h2>
   <dl class="pages">
+    <dt><span class="n">00</span><a href="/fcos">FCOS（前提）</a></dt><dd>RTMDet の頭の形のもと。アンカーをやめて点から 4 辺までの距離を出す、どの点が正例か、段ごとの担当の大きさ、center-ness。箱を動かす実験と、公開の重みでの実測つき。</dd>
     <dt><span class="n">01</span><a href="/kouzou">構造</a></dt><dd>CSPNeXt の基本ブロック、幅と深さ、backbone と neck の釣り合い、BN だけ分けるヘッド。</dd>
     <dt><span class="n">02</span><a href="/wariate">ラベル割り当てと損失</a></dt><dd>動的ソフトラベル割り当ての式 1〜4、dynamic k、損失（QFL・GIoU・Dice）。コストを手で動かす計算機つき。</dd>
     <dt><span class="n">03</span><a href="/doteki">動的畳み込み</a></dt><dd>このノートの中心。インスタンス分割の難しさ、切り抜く・混ぜる・重みを作るの比較、169 個の内訳、相対座標、なぜ小さくて済むか。</dd>
@@ -203,7 +206,7 @@
 </section>
 </article>
 
-<nav class="pager"><a class="next" href="/kouzou"><small>次へ →</small>構造</a></nav>
+<nav class="pager"><a class="next" href="/fcos"><small>次へ →</small>FCOS（前提）</a></nav>
 </main>
 <footer><div class="wrap">RTMDet を読む ・ 論文は Lyu ほか「RTMDet: An Empirical Study of Designing Real-Time Object Detectors」（<a href="https://arxiv.org/abs/2212.07784">arXiv:2212.07784</a> v2）。実装は mmdetection 3.3.0、実測は RTX 5070 と PyTorch 2.10 で行いました。論文の数字と、ここで測った数字は分けて書いています。<br>牛の写真：「Cattle in a Pasture」Alabama Extension（ACES・Justin Miller）、CC0 1.0、Wikimedia Commons。<br>関連：<a href="https://manabi-no-note.web.app/sentan/">先端技術ノート</a>（画像認識・LLM・GPU を論文の数式で）・<a href="https://kalman-note.web.app/">カルマンフィルタ・ノート</a></div></footer>
 <nav class="sister-sites" aria-label="姉妹サイト" style="clear:both;max-width:60rem;margin:2.5rem auto 1rem;padding:0 16px;font-size:13px;line-height:2;text-align:center;opacity:.75"><span style="margin-right:.4em">姉妹サイト：</span><a href="https://manabi-no-note.web.app/" style="color:inherit;margin:0 .6em;white-space:nowrap">学びのノート（AI・暗号・哲学・英語・数学）</a> <a href="https://ai-mure.web.app/" style="color:inherit;margin:0 .6em;white-space:nowrap">AIを群れで回す（Claude Code の力を引き出す設計図）</a> <a href="https://zaiya-ronbun.web.app/" style="color:inherit;margin:0 .6em;white-space:nowrap">在野で論文を書く（大学に行かずに書きやすい分野と投稿先）</a> <a href="https://hakase-cs.web.app/" style="color:inherit;margin:0 .6em;white-space:nowrap">社会人博士 CS 分野くらべ（34 分野の研究の難しさ）</a> <a href="https://kalman-note.web.app/" style="color:inherit;margin:0 .6em;white-space:nowrap">カルマンフィルタ・ノート（数式で導く状態推定）</a> <a href="https://ie-gpu.web.app/" style="color:inherit;margin:0 .6em;white-space:nowrap">GPU を家のサーバーにする（アプリのアイデアと家でやる理由）</a> <a href="https://api-zukan.web.app/" style="color:inherit;margin:0 .6em;white-space:nowrap">API ずかん（無料で使える Web API）</a> <a href="https://fukuoka-tsudoi.web.app/" style="color:inherit;margin:0 .6em;white-space:nowrap">福岡のつどい（勉強会・読書会・集まり）</a> <a href="https://seiho-kenzen.web.app/" style="color:inherit;margin:0 .6em;white-space:nowrap">生保の健全性くらべ（ソルベンシー・マージン比率・基礎利益）</a> <a href="https://bunka-shihon.web.app/" style="color:inherit;margin:0 .6em;white-space:nowrap">都道府県の文化資本くらべ（学歴・施設・ふるまいの統計）</a> <a href="https://shichoson-ranking.web.app/" style="color:inherit;margin:0 .6em;white-space:nowrap">市区町村ランキング（所得・平均年齢・人口）</a> <a href="https://bijutsukan-tanoshimu.web.app/" style="color:inherit;margin:0 .6em;white-space:nowrap">美術館を徹底的に楽しむ（見方の技・研究・全国の美術館）</a></nav><script async src="https://unei-dash.web.app/pv.js" data-site="rtmdet-note"></script>

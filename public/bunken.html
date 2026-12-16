@@ -26,7 +26,7 @@
 <script type="application/ld+json">{"@context": "https://schema.org", "@type": "WebPage", "name": "読む順と文献：RTMDet の前に読む論文と、動的畳み込みの系譜｜RTMDet を読む", "url": "https://rtmdet-note.web.app/bunken", "inLanguage": "ja", "isPartOf": {"@type": "WebSite", "name": "RTMDet を読む", "url": "https://rtmdet-note.web.app/"}, "description": "RTMDet を理解するために読む論文の順番。FCOS・ATSS・GFL・OTA・YOLOX の検出の流れ、Mask R-CNN・YOLACT・CondInst・SOLOv2・K-Net のインスタンス分割の流れ、Dynamic Filter Networks から CondConv までの動的畳み込みの系譜、構造と学習の文献を、arXiv の番号つきで。"}</script>
 </head>
 <body>
-<header class="site"><div class="wrap"><a class="logo" href="/">RTMDet を読む<span>実時間の検出とインスタンス分割を、式と実装と実測で</span></a><nav><a href="/">トップ</a><a href="/kouzou">構造</a><a href="/wariate">割り当て</a><a href="/doteki">動的畳み込み</a><a href="/jikken">実験</a><a href="/kunren">学習</a><a href="/suiron">推論</a><a href="/bunken" aria-current="page">文献</a></nav></div></header>
+<header class="site"><div class="wrap"><a class="logo" href="/">RTMDet を読む<span>実時間の検出とインスタンス分割を、式と実装と実測で</span></a><nav><a href="/">トップ</a><a href="/fcos">FCOS</a><a href="/kouzou">構造</a><a href="/wariate">割り当て</a><a href="/doteki">動的畳み込み</a><a href="/jikken">実験</a><a href="/kunren">学習</a><a href="/suiron">推論</a><a href="/bunken" aria-current="page">文献</a></nav></div></header>
 <main class="wrap">
 <div class="hero">
   <p class="eyebrow">文献</p>
@@ -48,7 +48,7 @@
 <section id="order">
   <h2><span class="no">01</span>おすすめの順番</h2>
   <ol class="kp">
-    <li><b>FCOS</b>：アンカーを使わず、点ごとに「4 辺までの距離」を出す検出。RTMDet の頭の形（点・stride・距離）はここから。</li>
+    <li><b>FCOS</b>：アンカーを使わず、点ごとに「4 辺までの距離」を出す検出。RTMDet の頭の形（点・stride・距離）はここから。このノートの <a href="/fcos">FCOS のページ</a>で読めます。</li>
     <li><b>GFL</b>：分類の点数に IoU を混ぜる Quality Focal Loss。RTMDet の損失と、割り当てのソフトラベルのもと。</li>
     <li><b>YOLOX</b>：SimOTA、Mosaic・MixUp、最後に増強を切る学習。RTMDet が「ここから何を変えたか」で書かれている出発点。</li>
     <li><b>RTMDet</b>（本題）。</li>
