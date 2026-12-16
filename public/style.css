@@ -21,12 +21,12 @@ code { font-family: var(--mono); font-size: .86em; color: var(--ai); background:
 
 /* 頭 */
 header.site { border-bottom: 1px solid var(--ink); background: var(--paper); position: sticky; top: 0; z-index: 10; }
-header.site .wrap { display: flex; align-items: baseline; gap: 22px; padding-top: 12px; padding-bottom: 8px; }
+header.site .wrap { display: flex; align-items: baseline; gap: 18px; padding-top: 12px; padding-bottom: 8px; }
 header.site .logo { font-family: var(--serif); font-weight: 700; font-size: 18px; text-decoration: none; white-space: nowrap; }
 header.site .logo span { font-family: var(--sans); font-weight: 400; font-size: 12px; color: var(--muted); margin-left: 8px; }
 header.site nav { display: flex; gap: 0; font-size: 13.5px; overflow-x: auto; white-space: nowrap; scrollbar-width: none; }
 header.site nav::-webkit-scrollbar { display: none; }
-header.site nav a { color: var(--muted); text-decoration: none; padding: 0 10px; border-left: 1px solid var(--rule); }
+header.site nav a { color: var(--muted); text-decoration: none; padding: 0 9px; border-left: 1px solid var(--rule); }
 header.site nav a:first-child { border-left: 0; padding-left: 0; }
 header.site nav a[aria-current="page"] { color: var(--shu); font-weight: 700; }
 

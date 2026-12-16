@@ -26,7 +26,7 @@
 <script type="application/ld+json">{"@context": "https://schema.org", "@type": "WebPage", "name": "推論と実装：後処理の順番・時間の内訳・マスクの引き伸ばしの重さ｜RTMDet を読む", "url": "https://rtmdet-note.web.app/suiron", "inLanguage": "ja", "isPartOf": {"@type": "WebSite", "name": "RTMDet を読む", "url": "https://rtmdet-note.web.app/"}, "description": "RTMDet-Ins-tiny の推論を mmdetection 3.3.0 の実装と RTX 5070 の実測で読む。640×640 の各段の形、スコアの足切り→箱の復元→NMS→上位 100 個だけマスク、という後処理の順番、起動のすき間と計算の時間、物体数ごとのマスクの時間とメモリ、箱の枝が分類の塔をもう一度計算している重複（除くと頭が 2 割速い）。"}</script>
 </head>
 <body>
-<header class="site"><div class="wrap"><a class="logo" href="/">RTMDet を読む<span>実時間の検出とインスタンス分割を、式と実装と実測で</span></a><nav><a href="/">トップ</a><a href="/fcos">FCOS</a><a href="/kouzou">構造</a><a href="/wariate">割り当て</a><a href="/doteki">動的畳み込み</a><a href="/jikken">実験</a><a href="/kunren">学習</a><a href="/suiron" aria-current="page">推論</a><a href="/bunken">文献</a></nav></div></header>
+<header class="site"><div class="wrap"><a class="logo" href="/">RTMDet を読む<span>実時間の検出とインスタンス分割を、式と実装と実測で</span></a><nav><a href="/">トップ</a><a href="/map">mAP</a><a href="/fcos">FCOS</a><a href="/kouzou">構造</a><a href="/wariate">割り当て</a><a href="/doteki">動的畳み込み</a><a href="/jikken">実験</a><a href="/kunren">学習</a><a href="/suiron" aria-current="page">推論</a><a href="/bunken">文献</a></nav></div></header>
 <main class="wrap">
 <div class="hero">
   <p class="eyebrow">実装 ・ mmdetection 3.3.0 ・ RTX 5070 での実測</p>

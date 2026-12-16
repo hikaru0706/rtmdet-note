@@ -9,7 +9,7 @@ SITE = 'https://rtmdet-note.web.app'
 NAME = 'RTMDet を読む'
 SUB = '実時間の検出とインスタンス分割を、式と実装と実測で'
 # (slug, メニューの名前, ページの短い名前)
-ORDER = [('index', 'トップ', '全体像'), ('fcos', 'FCOS', 'FCOS（前提）'), ('kouzou', '構造', '構造'), ('wariate', '割り当て', 'ラベル割り当てと損失'),
+ORDER = [('index', 'トップ', '全体像'), ('map', 'mAP', 'mAP（評価の数字）'), ('fcos', 'FCOS', 'FCOS（前提）'), ('kouzou', '構造', '構造'), ('wariate', '割り当て', 'ラベル割り当てと損失'),
          ('doteki', '動的畳み込み', '動的畳み込み'), ('jikken', '実験', '学習済みの重みで試す'),
          ('kunren', '学習', '学習の工夫'), ('suiron', '推論', '推論と実装'), ('bunken', '文献', '読む順と文献')]
 HEAD = (ROOT / 'src/_head.html').read_text(encoding='utf-8')

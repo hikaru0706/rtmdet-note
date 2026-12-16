@@ -10,7 +10,6 @@
   <li><a href="#claims">論文の主張を 5 行で</a></li>
   <li><a href="#arch">全体の形（tiny、640×640）</a></li>
   <li><a href="#numbers">論文の数字</a></li>
-  <li><a href="#map">表の「AP」とは何か（mAP）</a></li>
   <li><a href="#why">「なぜ」の一覧</a></li>
   <li><a href="#pages">ページの順</a></li>
   <li><a href="#rules">このノートの決まり</a></li>
@@ -127,73 +126,15 @@
     <tr><td>RTMDet-Ins-s</td><td class="num">10.2M</td><td class="num">21.5G</td><td class="num">1.93 ms</td><td class="num">44.0</td><td class="num">38.7</td></tr>
     <tr><td>RTMDet-Ins-x</td><td class="num">102.7M</td><td class="num">182.7G</td><td class="num">5.31 ms</td><td class="num">52.4</td><td class="num">44.6</td></tr>
   </table></div>
-  <p>検出だけの時間には NMS が入っていません。インスタンス分割の時間には、NMS と上位 100 個のマスクの後処理が入っています（表 3 の説明文）。同じ「ms」でも中身が違うので、比べるときは注意します。</p>
+  <p>「箱 AP」「マスク AP」は COCO の決まりで計算した mAP です（数え方は <a href="/map">mAP のページ</a>）。検出だけの時間には NMS が入っていません。インスタンス分割の時間には、NMS と上位 100 個のマスクの後処理が入っています（表 3 の説明文）。同じ「ms」でも中身が違うので、比べるときは注意します。</p>
   <aside class="side"><b>注</b>論文は「インスタンス分割の分はおよそ 10% のパラメータ」と書きますが、表から計算すると tiny は 4.8M→5.6M で約 17%、x は約 8% です。小さいモデルほど割合は大きくなります。</aside>
 </section>
 
-<section id="map">
-  <h2><span class="q">問</span>表の「AP」とは何か（mAP）</h2>
-  <p class="src">COCO の評価（pycocotools 2.0 の <code>COCOeval</code>）</p>
-  <p>検出した箱を<b>点数の高い順に並べたとき、上のほうに当たりがそろっているか</b>を 0〜1 で表した数が AP（average precision）です。クラスごとに AP を出して平均したものを mAP（mean AP）と呼びます。上の表の「箱 AP」「マスク AP」は、COCO の決まりで計算した mAP です。</p>
-
-  <h3>当たりの決め方</h3>
-  <p>検出した箱と正解の箱の IoU（重なりの面積 ÷ 2 つを合わせた面積）が、しきい値以上なら当たりです。点数の高い箱から順に、まだ当たっていない正解のうち IoU が一番大きいものに当てます。<b>1 つの正解に当たれる箱は 1 つだけ</b>なので、同じ物体に 2 つ目の箱を出すと外れになります。NMS で重なった箱を消すのは、このためでもあります。</p>
-
-  <h3>適合率と再現率</h3>
-  <div class="eq">$$P = \frac{\mathrm{TP}}{\mathrm{TP} + \mathrm{FP}}\qquad R = \frac{\mathrm{TP}}{N_{\mathrm{gt}}}$$</div>
-  <p>TP は当たった数、FP は外れの数（TP＋FP は出した数）、\(N_{\mathrm{gt}}\) は正解の数です。適合率 \(P\) は「出した箱のうち正しい割合」、再現率 \(R\) は「正解のうち見つけた割合」です。点数のしきい値を下げるほど出す箱が増えるので、再現率は上がり、適合率はふつう下がります。どのしきい値がよいかは使い方で決まるので、AP はしきい値を 1 つに決めず、<b>上から順にすべての高さで切ったときの成績</b>をまとめます。</p>
-
-  <h3>AP は曲線の下の面積</h3>
-  <p>点数の高い順に 1 つずつ下りながら、そこまでの \(P\) と \(R\) を数えます。\(R\) を横軸、\(P\) を縦軸に打った点をつなぐと「適合率・再現率の曲線」になり、AP はその下の面積です。COCO では、各点の \(P\) を「それより右（再現率が高い側）で一番高い値」に置き換えてギザギザをならし、再現率 0, 0.01, …, 1 の 101 か所で読んで平均します。</p>
-  <div class="eq">$$\mathrm{AP} = \frac{1}{101}\sum_{r \in \{0,\, 0.01,\, \dots,\, 1\}} \ \max_{i:\ R_i \ge r} P_i$$</div>
-  <p>（\(R_i \ge r\) となる \(i\) がなければ、その \(r\) では 0 です。）下の表は、正解の牛が 3 頭いる画像に 5 個の箱を出した例です。「当たり・外れ」を押すと切り替わります。</p>
-  <div class="lab" id="ap">
-    <div class="apgrid">
-      <div class="tablewrap"><table class="aptab">
-        <thead><tr><th class="num">順位</th><th class="num">点数</th><th>結果</th><th class="num">適合率</th><th class="num">再現率</th></tr></thead>
-        <tbody id="ap-rows"></tbody>
-      </table></div>
-      <svg id="ap-pr" viewBox="0 0 320 250" role="img" aria-label="適合率・再現率の曲線"></svg>
-    </div>
-    <div class="bar">
-      <span class="seg" role="group" aria-label="正解の数"><button data-n="3" aria-pressed="true">正解 3</button><button data-n="4" aria-pressed="false">正解 4</button><button data-n="5" aria-pressed="false">正解 5</button></span>
-      <button class="plain" data-preset="1,1,0,1,0">上に当たり</button>
-      <button class="plain" data-preset="0,1,1,0,1">上に外れ</button>
-      <button class="plain" data-preset="1,1,1,0,0">外れを下へ</button>
-    </div>
-    <p class="read" id="ap-read">読み込み中…</p>
-  </div>
-  <ul class="kp">
-    <li><b>上に当たり</b>（当たり・当たり・外れ・当たり・外れ）：AP は 0.916 です。</li>
-    <li><b>上に外れ</b>（外れ・当たり・当たり・外れ・当たり）：同じ 5 個の箱で、最後には 3 頭とも見つけているのに、AP は 0.644 に下がります。AP は「見つけたか」だけでなく、<b>並び順の良さ</b>を測っています。</li>
-    <li><b>外れを下へ</b>（当たり 3 つのあとに外れ 2 つ）：AP は 1.000 です。正解を全部見つけたあとの外れは、いくつ足しても AP を下げません。</li>
-    <li><b>正解 4</b>にすると（1 頭はどの箱にも見つからない）、再現率が 0.75 で止まり、「上に当たり」の並びでも AP は 0.691 です。</li>
-  </ul>
-  <p><a href="/fcos#real">FCOS のページ</a>で center-ness を外すと AP75 が 0.85 から 0.44 に落ちたのは、2 つ目の例と同じことです。牛の端の点が出したずれた箱が点数の上のほうに来て、NMS でも中心の点の正しい箱の代わりに残ったからです。</p>
-
-  <h3>COCO の「AP」の書き分け</h3>
-  <div class="tablewrap"><table>
-    <thead><tr><th>書き方</th><th>意味</th></tr></thead>
-    <tr class="me"><td>AP</td><td>80 クラスと、IoU のしきい値 0.50, 0.55, …, 0.95 の 10 通りで AP を平均した値。論文の表の「AP」はこれで、中身は mAP</td></tr>
-    <tr><td>AP50・AP75</td><td>IoU のしきい値を 0.5・0.75 の 1 つに決めた AP（80 クラスの平均）。AP75 は箱の位置がかなり正確でないと当たらない</td></tr>
-    <tr><td>APS・APM・APL</td><td>小さい（面積 32² 画素未満）・中くらい（32²〜96²）・大きい（96² 以上）物体だけの AP。面積は注釈のマスクの面積</td></tr>
-    <tr><td>マスク AP</td><td>当たりの判定を、箱ではなくマスクどうしの IoU でしたもの（RTMDet-Ins の右の列）</td></tr>
-  </table></div>
-  <p>1 枚の画像につき、点数の高い 100 個までを数えます。古い論文の「mAP」は Pascal VOC の決まり（IoU 0.5 だけ）で計算したものが多く、COCO の AP とは別の数です。</p>
-
-  <h3>使うときの注意</h3>
-  <ul class="kp">
-    <li><b>実際のしきい値は 1 つ</b>：動かすときは、点数のしきい値を 0.3 などに決めます。効くのはそのしきい値での適合率と再現率で、AP はすべてのしきい値をならした数です。AP が同じ 2 つのモデルでも、使うしきい値での成績は違うことがあります。</li>
-    <li><b>点数の低い外れは数えられない</b>：上の例のとおり、正解を全部見つけたあとの外れは AP を下げません。評価のときは点数のしきい値をかなり下げて（mmdetection の設定で RTMDet の検出は 0.001、RTMDet-Ins は 0.05）箱を多めに出します。その出力をそのまま使うと、外れだらけになります。</li>
-    <li><b>1 枚ずつの成績</b>：動画で使うとき、同じ物体を数フレーム続けて見落とすような、時間方向の失敗は AP には出ません。追跡まで含めた成績は、MOTA や HOTA などで別に測ります。</li>
-  </ul>
-</section>
-
 <section id="why">
-  <h2><span class="no">05</span>「なぜ」の一覧</h2>
+  <h2><span class="no">04</span>「なぜ」の一覧</h2>
   <p>このノートは、各ページを「なぜその選択なのか」という問いで組んでいます。気になる問いから読んでもかまいません。</p>
   <ol class="why">
-    <li><a href="/#map">表の「AP」（mAP）とは何か</a><span>点数の高い順に並べたとき、上に当たりがそろっているか。同じ 5 個の箱でも、並びが悪いと 0.92 が 0.64 に。</span></li>
+    <li><a href="/map">表の「AP」（mAP）とは何か</a><span>点数の高い順に並べたとき、上に当たりがそろっているか。同じ 5 個の箱でも、並びが悪いと 0.92 が 0.64 に。</span></li>
     <li><a href="/fcos#anchor">なぜアンカーをやめて、点から 4 辺までの距離を出すのか（FCOS）</a><span>アンカーの大きさと縦横比で AP が 4 ポイント動き、数も 18 万個を超える。点なら 1 点に 1 組で済む。</span></li>
     <li><a href="/fcos#ctr">なぜ FCOS には center-ness が要ったのか</a><span>物体の端の点が出すずれた箱が、点数だけでは NMS で残る。公開の重みで外すと AP75 が 0.85 から 0.44 に。</span></li>
     <li><a href="/kouzou#large">なぜ 3×3 ではなく、5×5 の depthwise 畳み込みなのか</a><span>受容野は広がるのに、パラメータは 5×5 の普通の畳み込みの約 1/20。7×7 は遅くなる。</span></li>
@@ -214,21 +155,22 @@
 </section>
 
 <section id="pages">
-  <h2><span class="no">06</span>ページの順</h2>
+  <h2><span class="no">05</span>ページの順</h2>
   <dl class="pages">
-    <dt><span class="n">00</span><a href="/fcos">FCOS（前提）</a></dt><dd>RTMDet の頭の形のもと。アンカーをやめて点から 4 辺までの距離を出す、どの点が正例か、段ごとの担当の大きさ、center-ness。箱を動かす実験と、公開の重みでの実測つき。</dd>
-    <dt><span class="n">01</span><a href="/kouzou">構造</a></dt><dd>CSPNeXt の基本ブロック、幅と深さ、backbone と neck の釣り合い、BN だけ分けるヘッド。</dd>
-    <dt><span class="n">02</span><a href="/wariate">ラベル割り当てと損失</a></dt><dd>動的ソフトラベル割り当ての式 1〜4、dynamic k、損失（QFL・GIoU・Dice）。コストを手で動かす計算機つき。</dd>
-    <dt><span class="n">03</span><a href="/doteki">動的畳み込み</a></dt><dd>このノートの中心。インスタンス分割の難しさ、切り抜く・混ぜる・重みを作るの比較、169 個の内訳、相対座標、なぜ小さくて済むか。</dd>
-    <dt><span class="n">04</span><a href="/jikken">学習済みの重みで試す</a></dt><dd>公開の RTMDet-Ins-tiny を牛の写真に当て、169 個の数・相対座標・中心の位置をブラウザで動かす。</dd>
-    <dt><span class="n">05</span><a href="/kunren">学習の工夫</a></dt><dd>キャッシュつき Mosaic / MixUp、2 段階の学習、AdamW と flat-cosine、YOLOX-s からの積み上げ。</dd>
-    <dt><span class="n">06</span><a href="/suiron">推論と実装</a></dt><dd>後処理の順番、RTX 5070 での時間、マスクの引き伸ばしの重さ、mmdetection の実装の読みどころ。</dd>
-    <dt><span class="n">07</span><a href="/bunken">読む順と文献</a></dt><dd>FCOS → ATSS → OTA → YOLOX → GFL → RTMDet と、CondInst と動的畳み込みの系譜。</dd>
+    <dt><span class="n">01</span><a href="/map">mAP（評価の数字）</a></dt><dd>論文の表の「AP」は何を測っているのか。当たりの決め方、適合率と再現率、曲線の下の面積、AP50・AP75・APS の書き分け。当たり・外れを切り替えて AP の変わり方を見る実験つき。</dd>
+    <dt><span class="n">02</span><a href="/fcos">FCOS（前提）</a></dt><dd>RTMDet の頭の形のもと。アンカーをやめて点から 4 辺までの距離を出す、どの点が正例か、段ごとの担当の大きさ、center-ness。箱を動かす実験と、公開の重みでの実測つき。</dd>
+    <dt><span class="n">03</span><a href="/kouzou">構造</a></dt><dd>CSPNeXt の基本ブロック、幅と深さ、backbone と neck の釣り合い、BN だけ分けるヘッド。</dd>
+    <dt><span class="n">04</span><a href="/wariate">ラベル割り当てと損失</a></dt><dd>動的ソフトラベル割り当ての式 1〜4、dynamic k、損失（QFL・GIoU・Dice）。コストを手で動かす計算機つき。</dd>
+    <dt><span class="n">05</span><a href="/doteki">動的畳み込み</a></dt><dd>このノートの中心。インスタンス分割の難しさ、切り抜く・混ぜる・重みを作るの比較、169 個の内訳、相対座標、なぜ小さくて済むか。</dd>
+    <dt><span class="n">06</span><a href="/jikken">学習済みの重みで試す</a></dt><dd>公開の RTMDet-Ins-tiny を牛の写真に当て、169 個の数・相対座標・中心の位置をブラウザで動かす。</dd>
+    <dt><span class="n">07</span><a href="/kunren">学習の工夫</a></dt><dd>キャッシュつき Mosaic / MixUp、2 段階の学習、AdamW と flat-cosine、YOLOX-s からの積み上げ。</dd>
+    <dt><span class="n">08</span><a href="/suiron">推論と実装</a></dt><dd>後処理の順番、RTX 5070 での時間、マスクの引き伸ばしの重さ、mmdetection の実装の読みどころ。</dd>
+    <dt><span class="n">09</span><a href="/bunken">読む順と文献</a></dt><dd>FCOS → ATSS → OTA → YOLOX → GFL → RTMDet と、CondInst と動的畳み込みの系譜。</dd>
   </dl>
 </section>
 
 <section id="rules">
-  <h2><span class="no">07</span>このノートの決まり</h2>
+  <h2><span class="no">06</span>このノートの決まり</h2>
   <ul class="kp">
     <li>論文は arXiv の v2（2022 年 12 月 16 日）で読みます。式・表の番号は論文のものです。</li>
     <li>実装は mmdetection 3.3.0（公開されている版）の <code>RTMDetInsSepBNHead</code>・<code>DynamicSoftLabelAssigner</code> などで確かめます。論文に書いてなくて実装で決まっていることは「実装では」と書き分けます。</li>
@@ -237,4 +179,3 @@
   </ul>
 </section>
 </article>
-<script defer src="/lab/ap.js"></script>

@@ -1,0 +1,107 @@
+<!--title: mAP：表の「AP」は何を測っているのか-->
+<!--desc: 物体検出の論文の表に並ぶ AP・mAP・AP50・AP75・APS の意味を、当たりの決め方、適合率と再現率、曲線の下の面積の順に説明する。COCO の評価（pycocotools の COCOeval）と同じ 101 点の計算で、当たり・外れを切り替えて AP の変わり方を見る実験つき。同じ 5 個の箱でも、並び順で 0.916 が 0.644 になる。-->
+<div class="hero">
+  <p class="eyebrow">評価 ・ COCO の mAP ・ pycocotools 2.0 の COCOeval</p>
+  <h1>mAP：表の「AP」は何を測っているのか</h1>
+  <p class="lead">論文の表には「AP 41.1」「AP75」「APS」のような数が並びます。このページでは、検出の成績の数え方を、当たりの決め方から順に説明します。例は手で動かせるようにしてあります。</p>
+</div>
+
+<div class="answer col"><b>先に答え</b>検出した箱を<b>点数の高い順に並べたとき、上のほうに当たりがそろっているか</b>を 0〜1 で表した数が AP（average precision）です。クラスごとに AP を出して平均したものが mAP（mean AP）で、COCO の表の「AP」は、さらに IoU のしきい値 10 通りでも平均した値です。見つけた数だけでなく<b>並び順の良さ</b>を測る数なので、実際に使う 1 つのしきい値での成績とは別のものです。</div>
+
+<nav class="toc"><strong>目次</strong><ol>
+  <li><a href="#hit">当たりの決め方</a></li>
+  <li><a href="#pr">適合率と再現率</a></li>
+  <li><a href="#ap">AP は曲線の下の面積</a></li>
+  <li><a href="#order">なぜ並び順で AP が変わるのか</a></li>
+  <li><a href="#coco">COCO の「AP」の書き分け</a></li>
+  <li><a href="#read">このノートの表の AP</a></li>
+  <li><a href="#use">AP が高ければ、そのまま使えるのか</a></li>
+</ol></nav>
+
+<article>
+<section id="hit">
+  <h2><span class="no">01</span>当たりの決め方</h2>
+  <p class="src">pycocotools 2.0 <code>COCOeval.evaluateImg</code></p>
+  <p>検出した箱と正解の箱の IoU（重なりの面積 ÷ 2 つを合わせた面積）が、しきい値以上なら当たりです。</p>
+  <div class="eq">$$\IoU(A, B) = \frac{|A \cap B|}{|A \cup B|}$$</div>
+  <p>点数の高い箱から順に、まだ当たっていない正解のうち IoU が一番大きいものに当てます。<b>1 つの正解に当たれる箱は 1 つだけ</b>なので、同じ物体に 2 つ目の箱を出すと外れになります。NMS で重なった箱を消すのは、このためでもあります。</p>
+</section>
+
+<section id="pr">
+  <h2><span class="no">02</span>適合率と再現率</h2>
+  <div class="eq">$$P = \frac{\mathrm{TP}}{\mathrm{TP} + \mathrm{FP}}\qquad R = \frac{\mathrm{TP}}{N_{\mathrm{gt}}}$$</div>
+  <p>TP は当たった数、FP は外れの数（TP＋FP は出した数）、\(N_{\mathrm{gt}}\) は正解の数です。適合率 \(P\) は「出した箱のうち正しい割合」、再現率 \(R\) は「正解のうち見つけた割合」です。</p>
+  <p>点数のしきい値を下げるほど出す箱が増えるので、再現率は上がり、適合率はふつう下がります。どのしきい値がよいかは使い方で決まるので、AP はしきい値を 1 つに決めず、<b>上から順にすべての高さで切ったときの成績</b>をまとめます。</p>
+</section>
+
+<section id="ap">
+  <h2><span class="no">03</span>AP は曲線の下の面積</h2>
+  <p class="src">pycocotools 2.0 <code>COCOeval.accumulate</code></p>
+  <p>点数の高い順に 1 つずつ下りながら、そこまでの \(P\) と \(R\) を数えます。\(R\) を横軸、\(P\) を縦軸に打った点をつなぐと「適合率・再現率の曲線」になり、AP はその下の面積です。COCO では、各点の \(P\) を「それより右（再現率が高い側）で一番高い値」に置き換えてギザギザをならし、再現率 0, 0.01, …, 1 の 101 か所で読んで平均します。</p>
+  <div class="eq">$$\mathrm{AP} = \frac{1}{101}\sum_{r \in \{0,\, 0.01,\, \dots,\, 1\}} \ \max_{i:\ R_i \ge r} P_i$$</div>
+  <p>（\(R_i \ge r\) となる \(i\) がなければ、その \(r\) では 0 です。）下の表は、正解の牛が 3 頭いる画像に 5 個の箱を出した例です。「当たり・外れ」を押すと切り替わります。黒い点が当たり、白い点が外れのところで、朱の線がならした曲線です。</p>
+  <div class="lab" id="aplab">
+    <div class="apgrid">
+      <div class="tablewrap"><table class="aptab">
+        <thead><tr><th class="num">順位</th><th class="num">点数</th><th>結果</th><th class="num">適合率</th><th class="num">再現率</th></tr></thead>
+        <tbody id="ap-rows"></tbody>
+      </table></div>
+      <svg id="ap-pr" viewBox="0 0 320 250" role="img" aria-label="適合率・再現率の曲線"></svg>
+    </div>
+    <div class="bar">
+      <span class="seg" role="group" aria-label="正解の数"><button data-n="3" aria-pressed="true">正解 3</button><button data-n="4" aria-pressed="false">正解 4</button><button data-n="5" aria-pressed="false">正解 5</button></span>
+      <button class="plain" data-preset="1,1,0,1,0">上に当たり</button>
+      <button class="plain" data-preset="0,1,1,0,1">上に外れ</button>
+      <button class="plain" data-preset="1,1,1,0,0">外れを下へ</button>
+    </div>
+    <p class="read" id="ap-read">読み込み中…</p>
+  </div>
+</section>
+
+<section id="order">
+  <h2><span class="q">問</span>なぜ並び順で AP が変わるのか</h2>
+  <ul class="kp">
+    <li><b>上に当たり</b>（当たり・当たり・外れ・当たり・外れ）：AP は 0.916 です。</li>
+    <li><b>上に外れ</b>（外れ・当たり・当たり・外れ・当たり）：同じ 5 個の箱で、最後には 3 頭とも見つけているのに、AP は 0.644 に下がります。点数の高いところで外れると、その後のどの高さで切っても適合率が低くなるからです。</li>
+    <li><b>外れを下へ</b>（当たり 3 つのあとに外れ 2 つ）：AP は 1.000 です。正解を全部見つけたあとの外れは、いくつ足しても AP を下げません。</li>
+    <li><b>正解 4</b>にすると（1 頭はどの箱にも見つからない）、再現率が 0.75 で止まり、「上に当たり」の並びでも AP は 0.691 です。曲線が右端まで届かない分だけ面積が減ります。</li>
+  </ul>
+  <p>つまり AP は、「見つけたか」と「当たりに高い点数を、外れに低い点数を付けたか」の両方を測っています。検出器の点数が「箱の良さ」をよく表しているほど、AP は上がります。</p>
+  <p><a href="/fcos#real">FCOS のページ</a>で center-ness を外すと AP75 が 0.85 から 0.44 に落ちたのは、2 つ目の例と同じことです。牛の端の点が出したずれた箱が点数の上のほうに来て、NMS でも中心の点の正しい箱の代わりに残ったからです。RTMDet が分類の点数に IoU を学ばせる（<a href="/wariate#soft">ラベル割り当て</a>）のも、点数の並びを箱の良さの並びに近づけるためです。</p>
+</section>
+
+<section id="coco">
+  <h2><span class="no">05</span>COCO の「AP」の書き分け</h2>
+  <p class="src">pycocotools 2.0 <code>COCOeval.summarize</code>、<code>Params.setDetParams</code></p>
+  <div class="tablewrap"><table>
+    <thead><tr><th>書き方</th><th>意味</th></tr></thead>
+    <tr class="me"><td>AP</td><td>80 クラスと、IoU のしきい値 0.50, 0.55, …, 0.95 の 10 通りで AP を平均した値。論文の表の「AP」はこれで、中身は mAP</td></tr>
+    <tr><td>AP50・AP75</td><td>IoU のしきい値を 0.5・0.75 の 1 つに決めた AP（80 クラスの平均）。AP75 は箱の位置がかなり正確でないと当たらない</td></tr>
+    <tr><td>APS・APM・APL</td><td>小さい（面積 32² 画素未満）・中くらい（32²〜96²）・大きい（96² 以上）物体だけの AP。面積は注釈のマスクの面積</td></tr>
+    <tr><td>マスク AP</td><td>当たりの判定を、箱ではなくマスクどうしの IoU でしたもの（RTMDet-Ins のマスクの列）</td></tr>
+  </table></div>
+  <p>1 枚の画像につき、点数の高い 100 個までを数えます。IoU のしきい値を 10 通りで平均するので、COCO の AP は「見つけたか」に加えて<b>箱の位置の正確さ</b>も効きます。古い論文の「mAP」は Pascal VOC の決まり（IoU 0.5 だけ）で計算したものが多く、COCO の AP とは別の数です。</p>
+</section>
+
+<section id="read">
+  <h2><span class="no">06</span>このノートの表の AP</h2>
+  <div class="tablewrap"><table>
+    <thead><tr><th>どこ</th><th>どの AP</th><th>何と比べられるか</th></tr></thead>
+    <tr><td><a href="/#numbers">トップ</a>の論文の数字</td><td>COCO val2017 の箱 AP・マスク AP</td><td>同じ COCO の決まりで測った他の論文の AP</td></tr>
+    <tr><td><a href="/kunren#steps">学習の工夫</a>の表 9</td><td>COCO の箱 AP（RTMDet-s）</td><td>1 行ずつの差が、その工夫の上積み</td></tr>
+    <tr><td><a href="/fcos#ctr">FCOS</a>の表 3・表 4</td><td>COCO minival の AP・AP75</td><td>FCOS の論文の中の行どうし</td></tr>
+    <tr><td><a href="/fcos#real">FCOS</a>の実測</td><td>牛の写真 1 枚・牛だけの AP50・AP75</td><td>同じ表の中の差だけ（正解は別のモデルの出力で代用）</td></tr>
+  </table></div>
+</section>
+
+<section id="use">
+  <h2><span class="q">問</span>AP が高ければ、そのまま使えるのか</h2>
+  <ul class="kp">
+    <li><b>実際のしきい値は 1 つ</b>：動かすときは、点数のしきい値を 0.3 などに決めます。効くのはそのしきい値での適合率と再現率で、AP はすべてのしきい値をならした数です。AP が同じ 2 つのモデルでも、使うしきい値での成績は違うことがあります。</li>
+    <li><b>点数の低い外れは数えられない</b>：<a href="#order">上の例</a>のとおり、正解を全部見つけたあとの外れは AP を下げません。評価のときは点数のしきい値をかなり下げて（mmdetection の設定で RTMDet の検出は 0.001、RTMDet-Ins は 0.05）箱を多めに出します。その出力をそのまま使うと、外れだらけになります。</li>
+    <li><b>クラスの平均</b>：mAP は 80 クラスを同じ重みで平均します。使う場面で大事な 1〜2 クラスの成績は、そのクラスの AP を別に見ないと分かりません。</li>
+    <li><b>1 枚ずつの成績</b>：動画で使うとき、同じ物体を数フレーム続けて見落とすような、時間方向の失敗は AP には出ません。追跡まで含めた成績は、MOTA や HOTA などで別に測ります。</li>
+  </ul>
+</section>
+</article>
+<script defer src="/lab/ap.js"></script>

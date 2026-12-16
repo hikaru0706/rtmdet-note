@@ -26,7 +26,7 @@
 <script type="application/ld+json">{"@context": "https://schema.org", "@type": "WebPage", "name": "FCOS：アンカーをやめて、点から 4 辺までの距離を出す｜RTMDet を読む", "url": "https://rtmdet-note.web.app/fcos", "inLanguage": "ja", "isPartOf": {"@type": "WebSite", "name": "RTMDet を読む", "url": "https://rtmdet-note.web.app/"}, "description": "RTMDet の頭の形のもとになった FCOS（Tian ほか 2019）を式と実験で読む。アンカーの何が困るのか、点ごとの 4 辺までの距離、どの点が正例になるか、FPN の段ごとに担当する大きさを決める理由、center-ness が要る理由。箱を動かして正例の点を見る実験と、公開の重み 2 つで center-ness を外すと AP75 が 0.85 から 0.44 に落ちる実測つき。"}</script>
 </head>
 <body>
-<header class="site"><div class="wrap"><a class="logo" href="/">RTMDet を読む<span>実時間の検出とインスタンス分割を、式と実装と実測で</span></a><nav><a href="/">トップ</a><a href="/fcos" aria-current="page">FCOS</a><a href="/kouzou">構造</a><a href="/wariate">割り当て</a><a href="/doteki">動的畳み込み</a><a href="/jikken">実験</a><a href="/kunren">学習</a><a href="/suiron">推論</a><a href="/bunken">文献</a></nav></div></header>
+<header class="site"><div class="wrap"><a class="logo" href="/">RTMDet を読む<span>実時間の検出とインスタンス分割を、式と実装と実測で</span></a><nav><a href="/">トップ</a><a href="/map">mAP</a><a href="/fcos" aria-current="page">FCOS</a><a href="/kouzou">構造</a><a href="/wariate">割り当て</a><a href="/doteki">動的畳み込み</a><a href="/jikken">実験</a><a href="/kunren">学習</a><a href="/suiron">推論</a><a href="/bunken">文献</a></nav></div></header>
 <main class="wrap">
 <div class="hero">
   <p class="eyebrow">前提 ・ FCOS（Tian, Shen, Chen, He 2019） ・ arXiv:1904.01355</p>
@@ -230,7 +230,7 @@
     <li><b>点数の広がり方</b>：「牛の点数」を見ると、論文の版は牛の体全体で点数が高く、0.05 を超える点は 3 段で 1,749 個あります。改良版は中心の近くに集まり、976 個です。学習で正例にした範囲の違いが、そのまま点数の広がりに出ています。</li>
     <li><b>center-ness</b>：どちらの版も、牛の中心で高く、端で低くなります。</li>
   </ul>
-  <p>center-ness が本当に箱の質の悪い点を抑えているかを、AP で確かめました。正解の箱の代わりに、実験のページの RTMDet-Ins-tiny が同じ写真で見つけた 14 頭を<b>仮の正解</b>にし、推論で center-ness をかける場合とかけない場合を比べます（学習は同じ重みのまま、推論だけを変えています）。</p>
+  <p>center-ness が本当に箱の質の悪い点を抑えているかを、AP（<a href="/map">mAP のページ</a>）で確かめました。正解の箱の代わりに、実験のページの RTMDet-Ins-tiny が同じ写真で見つけた 14 頭を<b>仮の正解</b>にし、推論で center-ness をかける場合とかけない場合を比べます（学習は同じ重みのまま、推論だけを変えています）。</p>
   <div class="tablewrap"><table>
     <caption>仮の正解（RTMDet-Ins-tiny の 14 頭）に対する、この 1 枚の AP</caption>
     <thead><tr><th>重み</th><th>並べる点数</th><th class="num">AP50</th><th class="num">AP75</th></tr></thead>
@@ -276,7 +276,7 @@
 </article>
 <script defer src="/lab/fcos.js"></script>
 
-<nav class="pager"><a href="/"><small>← 前へ</small>全体像</a><a class="next" href="/kouzou"><small>次へ →</small>構造</a></nav>
+<nav class="pager"><a href="/map"><small>← 前へ</small>mAP（評価の数字）</a><a class="next" href="/kouzou"><small>次へ →</small>構造</a></nav>
 </main>
 <footer><div class="wrap">RTMDet を読む ・ 論文は Lyu ほか「RTMDet: An Empirical Study of Designing Real-Time Object Detectors」（<a href="https://arxiv.org/abs/2212.07784">arXiv:2212.07784</a> v2）。実装は mmdetection 3.3.0、実測は RTX 5070 と PyTorch 2.10 で行いました。論文の数字と、ここで測った数字は分けて書いています。<br>牛の写真：「Cattle in a Pasture」Alabama Extension（ACES・Justin Miller）、CC0 1.0、Wikimedia Commons。<br>関連：<a href="https://manabi-no-note.web.app/sentan/">先端技術ノート</a>（画像認識・LLM・GPU を論文の数式で）・<a href="https://kalman-note.web.app/">カルマンフィルタ・ノート</a></div></footer>
 <nav class="sister-sites" aria-label="姉妹サイト" style="clear:both;max-width:60rem;margin:2.5rem auto 1rem;padding:0 16px;font-size:13px;line-height:2;text-align:center;opacity:.75"><span style="margin-right:.4em">姉妹サイト：</span><a href="https://manabi-no-note.web.app/" style="color:inherit;margin:0 .6em;white-space:nowrap">学びのノート（AI・暗号・哲学・英語・数学）</a> <a href="https://ai-mure.web.app/" style="color:inherit;margin:0 .6em;white-space:nowrap">AIを群れで回す（Claude Code の力を引き出す設計図）</a> <a href="https://zaiya-ronbun.web.app/" style="color:inherit;margin:0 .6em;white-space:nowrap">在野で論文を書く（大学に行かずに書きやすい分野と投稿先）</a> <a href="https://hakase-cs.web.app/" style="color:inherit;margin:0 .6em;white-space:nowrap">社会人博士 CS 分野くらべ（34 分野の研究の難しさ）</a> <a href="https://kalman-note.web.app/" style="color:inherit;margin:0 .6em;white-space:nowrap">カルマンフィルタ・ノート（数式で導く状態推定）</a> <a href="https://ie-gpu.web.app/" style="color:inherit;margin:0 .6em;white-space:nowrap">GPU を家のサーバーにする（アプリのアイデアと家でやる理由）</a> <a href="https://api-zukan.web.app/" style="color:inherit;margin:0 .6em;white-space:nowrap">API ずかん（無料で使える Web API）</a> <a href="https://fukuoka-tsudoi.web.app/" style="color:inherit;margin:0 .6em;white-space:nowrap">福岡のつどい（勉強会・読書会・集まり）</a> <a href="https://seiho-kenzen.web.app/" style="color:inherit;margin:0 .6em;white-space:nowrap">生保の健全性くらべ（ソルベンシー・マージン比率・基礎利益）</a> <a href="https://bunka-shihon.web.app/" style="color:inherit;margin:0 .6em;white-space:nowrap">都道府県の文化資本くらべ（学歴・施設・ふるまいの統計）</a> <a href="https://shichoson-ranking.web.app/" style="color:inherit;margin:0 .6em;white-space:nowrap">市区町村ランキング（所得・平均年齢・人口）</a> <a href="https://bijutsukan-tanoshimu.web.app/" style="color:inherit;margin:0 .6em;white-space:nowrap">美術館を徹底的に楽しむ（見方の技・研究・全国の美術館）</a></nav><script async src="https://unei-dash.web.app/pv.js" data-site="rtmdet-note"></script>

@@ -1,7 +1,7 @@
-// トップの「AP とは何か」：5 個の検出の当たり・外れを切り替えると、適合率・再現率の曲線と AP が変わる
+// mAP のページ：5 個の検出の当たり・外れを切り替えると、適合率・再現率の曲線と AP が変わる
 // AP の計算は pycocotools の COCOeval と同じ（右から最大で単調にし、再現率 0, 0.01, …, 1 の 101 点で読む）
 (function () {
-  const root = document.getElementById('ap');
+  const root = document.getElementById('aplab');
   if (!root) return;
   const SCORES = [0.92, 0.85, 0.71, 0.58, 0.40];
   const st = { hits: [1, 1, 0, 1, 0], n: 3, msg: '' };
@@ -34,7 +34,7 @@
     }).join('');
     // 曲線
     const svg = document.getElementById('ap-pr');
-    const L = 44, T = 12, W = 260, H = 190;
+    const L = 44, T = 20, W = 260, H = 182;
     const X = r => L + r * W, Y = p => T + (1 - p) * H;
     let area = `M${X(0)},${Y(0)}`;
     for (let k = 0; k <= 100; k++) area += ` L${X(k / 100)},${Y(q[k])} L${X(Math.min(1, (k + 1) / 100))},${Y(q[k])}`;

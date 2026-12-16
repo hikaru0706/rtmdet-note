@@ -69,7 +69,7 @@ for K, d in G['mask_by_K'].items():
 L = json.loads((R.parent / 'public/lab/leak.json').read_text())['total']
 print('== 牛の実験 ==', L, ' 増え方 ×%.1f' % (L['nocoord_px'] / L['own_px']))
 
-# ---- トップの「AP とは何か」の例（pycocotools の COCOeval と同じ 101 点の補間） ----
+# ---- mAP のページ（/map）の例（pycocotools の COCOeval と同じ 101 点の補間） ----
 def ap101(hits, ngt):
     c, P, R = 0, [], []
     for i, h in enumerate(hits, 1):
