@@ -1,5 +1,5 @@
 <!--title: mAP：表の「AP」は何を測っているのか-->
-<!--desc: 物体検出の論文の表に並ぶ AP・mAP・AP50・AP75・APS の意味を、当たりの決め方、適合率と再現率、曲線の下の面積の順に説明する。COCO の評価（pycocotools の COCOeval）と同じ 101 点の計算で、当たり・外れを切り替えて AP の変わり方を見る実験つき。同じ 5 個の箱でも、並び順で 0.916 が 0.644 になる。-->
+<!--desc: 物体検出の論文の表に並ぶ AP・mAP・AP50・AP75・APS の意味を、当たりの決め方、TP・FP・FN、適合率と再現率、曲線の下の面積の順に説明する。牛の写真で、同じ牛に 2 つ目の箱・位置のずれ・草だけ・2 頭をまとめた箱・クラスの取り違えがどう数えられるかを見る実例と、COCO の評価（pycocotools の COCOeval）と同じ 101 点の計算で、当たり・外れを切り替えて AP の変わり方を見る実験つき。同じ 5 個の箱でも、並び順で 0.916 が 0.644 になる。-->
 <div class="hero">
   <p class="eyebrow">評価 ・ COCO の mAP ・ pycocotools 2.0 の COCOeval</p>
   <h1>mAP：表の「AP」は何を測っているのか</h1>
@@ -10,6 +10,7 @@
 
 <nav class="toc"><strong>目次</strong><ol>
   <li><a href="#hit">当たりの決め方</a></li>
+  <li><a href="#tpfp">TP・FP・FN とは何か（実例で）</a></li>
   <li><a href="#pr">適合率と再現率</a></li>
   <li><a href="#ap">AP は曲線の下の面積</a></li>
   <li><a href="#order">なぜ並び順で AP が変わるのか</a></li>
@@ -27,15 +28,50 @@
   <p>点数の高い箱から順に、まだ当たっていない正解のうち IoU が一番大きいものに当てます。<b>1 つの正解に当たれる箱は 1 つだけ</b>なので、同じ物体に 2 つ目の箱を出すと外れになります。NMS で重なった箱を消すのは、このためでもあります。</p>
 </section>
 
+<section id="tpfp">
+  <h2><span class="q">問</span>TP・FP・FN とは何か（実例で）</h2>
+  <p>当たり・外れには、次の名前があります。英語の positive は「いる」と言ったこと、true・false はそれが正しかったかどうかです。</p>
+  <div class="tablewrap"><table>
+    <thead><tr><th>名前</th><th>何を数えるか</th><th>牛でいうと</th></tr></thead>
+    <tr><td><b>TP</b>（true positive）</td><td>出した箱のうち、正解に当たったもの</td><td>「牛がいる」と言って、本当にいた</td></tr>
+    <tr><td><b>FP</b>（false positive）</td><td>出した箱のうち、外れたもの</td><td>「牛がいる」と言ったのに、いなかった。または箱の位置がずれていた、同じ牛に 2 つ目だった</td></tr>
+    <tr><td><b>FN</b>（false negative）</td><td>正解のうち、どの箱も当たらなかったもの</td><td>牛がいたのに「いる」と言わなかった（見落とし）</td></tr>
+    <tr><td>TN（true negative）</td><td>検出では数えない</td><td>「牛がいない場所」は数えきれないほどあるので、数えようがない</td></tr>
+  </table></div>
+  <p>TP と FP は<b>出した箱</b>を 1 つずつ数え、FN は<b>正解</b>を 1 つずつ数えます。だから TP＋FP は出した箱の数、TP＋FN は正解の数です。</p>
+  <p>下は、牛の写真の一部です。白い点線が正解の 5 頭（A〜E。この例では、<a href="/jikken">実験のページ</a>の RTMDet-Ins-tiny がこの写真で見つけた箱を正解にしています）、色の付いた箱が、ある検出器が出したとする 7 個の箱です。藍が TP、朱が FP です。IoU のしきい値と点数のしきい値を変えると、判定が変わります。</p>
+  <div class="lab" id="tflab">
+    <svg id="tf-svg" viewBox="0 0 570 280" role="img" aria-label="牛の写真に正解の箱と検出の箱"></svg>
+    <div class="bar">
+      <span class="seg" role="group" aria-label="IoU のしきい値"><button data-iou="0.5" aria-pressed="true">IoU 0.5</button><button data-iou="0.75" aria-pressed="false">IoU 0.75</button></span>
+      <label>点数のしきい値 <input type="range" id="tf-st" min="0" max="0.95" step="0.01" value="0"> <span class="mono" id="tf-stv">0.00</span></label>
+    </div>
+    <div class="tablewrap"><table class="tftab">
+      <thead><tr><th>箱</th><th class="num">点数</th><th class="num">重なる正解</th><th>判定と理由</th></tr></thead>
+      <tbody id="tf-rows"></tbody>
+    </table></div>
+    <p class="read" id="tf-read">読み込み中…</p>
+  </div>
+  <ul class="kp">
+    <li><b>① ②</b>：牛 C と牛 A にぴったり（IoU 0.90・0.88）。TP です。</li>
+    <li><b>③</b>：牛 C に重なる 2 つ目の箱です。IoU は 0.63 あっても、C には点数の高い ① が先に当たっているので FP になります。NMS が消し損ねた箱はこうなります。</li>
+    <li><b>④</b>：牛 E からずれた箱（IoU 0.59）。IoU 0.5 なら TP、<b>0.75 なら FP</b> です。同じ箱でも、しきい値で判定が変わります。</li>
+    <li><b>⑤</b>：草だけを囲んだ箱。どの牛とも重ならない FP です。</li>
+    <li><b>⑥</b>：牛 A と B をまとめて 1 つにした箱。どちらとも IoU が 0.5 未満（A 0.30・B 0.38）なので FP で、B は見落とし（FN）のまま残ります。</li>
+    <li><b>⑦</b>：牛 D を「馬」と答えた箱。位置は合っていても（IoU 0.91）、AP はクラスごとに数えるので、牛の表には入りません。馬の表で FP になり、D は牛の表で FN です。</li>
+  </ul>
+  <p>IoU 0.5、点数のしきい値なしで数えると、TP 3・FP 3（③⑤⑥）・FN 2（B・D）です。点数のしきい値を 0.70 に上げると ⑤⑥ を出さなくなり、TP 3・FP 1 になります。IoU 0.75 では ④ も FP になり、TP 2・FP 4・FN 3（B・D・E）です。</p>
+</section>
+
 <section id="pr">
-  <h2><span class="no">02</span>適合率と再現率</h2>
+  <h2><span class="no">03</span>適合率と再現率</h2>
   <div class="eq">$$P = \frac{\mathrm{TP}}{\mathrm{TP} + \mathrm{FP}}\qquad R = \frac{\mathrm{TP}}{N_{\mathrm{gt}}}$$</div>
-  <p>TP は当たった数、FP は外れの数（TP＋FP は出した数）、\(N_{\mathrm{gt}}\) は正解の数です。適合率 \(P\) は「出した箱のうち正しい割合」、再現率 \(R\) は「正解のうち見つけた割合」です。</p>
-  <p>点数のしきい値を下げるほど出す箱が増えるので、再現率は上がり、適合率はふつう下がります。どのしきい値がよいかは使い方で決まるので、AP はしきい値を 1 つに決めず、<b>上から順にすべての高さで切ったときの成績</b>をまとめます。</p>
+  <p>TP は当たった数、FP は外れの数（TP＋FP は出した数）、\(N_{\mathrm{gt}}\) は正解の数（＝TP＋FN）です。適合率 \(P\) は「出した箱のうち正しい割合」、再現率 \(R\) は「正解のうち見つけた割合」です。<a href="#tpfp">上の例</a>（IoU 0.5、点数のしきい値なし）なら、\(P = 3/6 = 0.50\)、\(R = 3/5 = 0.60\) です。点数のしきい値を 0.70 に上げると、\(P = 3/4 = 0.75\) に上がり、\(R\) は 0.60 のままです。</p>
+  <p>点数のしきい値を下げるほど出す箱が増えるので、再現率は上がり、適合率はふつう下がります。上の例の 6 個の牛の箱（①〜⑥）を点数の高い順に並べて、次の節のやり方で AP を出すと、IoU 0.5 で 0.554、IoU 0.75 で 0.406 です。どのしきい値がよいかは使い方で決まるので、AP はしきい値を 1 つに決めず、<b>上から順にすべての高さで切ったときの成績</b>をまとめます。</p>
 </section>
 
 <section id="ap">
-  <h2><span class="no">03</span>AP は曲線の下の面積</h2>
+  <h2><span class="no">04</span>AP は曲線の下の面積</h2>
   <p class="src">pycocotools 2.0 <code>COCOeval.accumulate</code></p>
   <p>点数の高い順に 1 つずつ下りながら、そこまでの \(P\) と \(R\) を数えます。\(R\) を横軸、\(P\) を縦軸に打った点をつなぐと「適合率・再現率の曲線」になり、AP はその下の面積です。COCO では、各点の \(P\) を「それより右（再現率が高い側）で一番高い値」に置き換えてギザギザをならし、再現率 0, 0.01, …, 1 の 101 か所で読んで平均します。</p>
   <div class="eq">$$\mathrm{AP} = \frac{1}{101}\sum_{r \in \{0,\, 0.01,\, \dots,\, 1\}} \ \max_{i:\ R_i \ge r} P_i$$</div>
@@ -71,7 +107,7 @@
 </section>
 
 <section id="coco">
-  <h2><span class="no">05</span>COCO の「AP」の書き分け</h2>
+  <h2><span class="no">06</span>COCO の「AP」の書き分け</h2>
   <p class="src">pycocotools 2.0 <code>COCOeval.summarize</code>、<code>Params.setDetParams</code></p>
   <div class="tablewrap"><table>
     <thead><tr><th>書き方</th><th>意味</th></tr></thead>
@@ -84,7 +120,7 @@
 </section>
 
 <section id="read">
-  <h2><span class="no">06</span>このノートの表の AP</h2>
+  <h2><span class="no">07</span>このノートの表の AP</h2>
   <div class="tablewrap"><table>
     <thead><tr><th>どこ</th><th>どの AP</th><th>何と比べられるか</th></tr></thead>
     <tr><td><a href="/#numbers">トップ</a>の論文の数字</td><td>COCO val2017 の箱 AP・マスク AP</td><td>同じ COCO の決まりで測った他の論文の AP</td></tr>

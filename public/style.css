@@ -183,3 +183,10 @@ table.aptab td, table.aptab th { padding: 5px 6px; font-size: 12.5px; }
 table.aptab button.hm { font: inherit; font-size: 12.5px; background: transparent; border: 1px solid var(--rule); color: var(--muted); padding: 1px 8px; cursor: pointer; }
 table.aptab button.hm.hit { border-color: var(--shu); color: var(--shu); font-weight: 700; }
 @media (max-width: 720px) { .apgrid { grid-template-columns: minmax(0, 1fr); } }
+/* TP・FP の実例（mAP のページ） */
+#tf-svg { width: 100%; height: auto; display: block; border: 1px solid var(--ink); }
+table.tftab td, table.tftab th { padding: 5px 7px; font-size: 13px; white-space: nowrap; }
+table.tftab td.why { white-space: normal; min-width: 10em; }
+table.tftab tr.off td { color: var(--muted); }
+table.tftab b.tp { color: var(--ai); }
+table.tftab b.fp { color: var(--shu); }

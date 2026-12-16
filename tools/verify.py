@@ -86,3 +86,43 @@ def ap101(hits, ngt):
 print('== AP の例（101 点） ==')
 for hits, n in [((1, 1, 0, 1, 0), 3), ((0, 1, 1, 0, 1), 3), ((1, 1, 1, 0, 0), 3), ((1, 1, 0, 1, 0), 4), ((0, 0, 1, 1, 1), 3)]:
     print(hits, '正解', n, 'AP', round(ap101(hits, n), 3))
+
+# ---- mAP のページ（/map#tpfp）の TP・FP の例：牛の写真の一部、正解は RTMDet-Ins-tiny の 5 頭（public/lab/ap.js と同じ） ----
+GT5 = {'A': [388, 136, 486, 226], 'B': [456, 199, 569, 297], 'C': [593, 163, 722, 254], 'D': [790, 170, 867, 261], 'E': [801, 281, 905, 382]}
+DETS = [('①', '牛', .93, [596, 160, 724, 257]), ('②', '牛', .88, [385, 139, 489, 229]), ('③', '牛', .81, [612, 172, 738, 264]),
+        ('④', '牛', .74, [820, 292, 922, 392]), ('⑦', '馬', .70, [788, 172, 869, 263]), ('⑤', '牛', .62, [612, 318, 690, 376]),
+        ('⑥', '牛', .55, [388, 136, 569, 297])]
+
+
+def iou4(a, b):
+    w = max(0, min(a[2], b[2]) - max(a[0], b[0])); h = max(0, min(a[3], b[3]) - max(a[1], b[1])); i = w * h
+    ar = lambda z: (z[2] - z[0]) * (z[3] - z[1])
+    return i / (ar(a) + ar(b) - i)
+
+
+def match(thr, score_thr=0.0):
+    """COCOeval.evaluateImg と同じ：点数の高い順に、まだ当たっていない正解のうち IoU が最大のもの（しきい値以上）に当てる"""
+    used, res = set(), []
+    for name, cls, s, b in sorted(DETS, key=lambda d: -d[2]):
+        if cls != '牛' or s < score_thr: continue
+        best, bi = None, min(thr, 1 - 1e-10)
+        for g, gb in GT5.items():
+            if g in used: continue
+            u = iou4(b, gb)
+            if u >= bi: best, bi = g, u
+        if best: used.add(best)
+        res.append((name, best))
+    return res, [g for g in GT5 if g not in used]
+
+
+print('== TP・FP の例 ==')
+for name, cls, s, b in DETS:
+    print(name, cls, s, {g: round(iou4(b, v), 3) for g, v in GT5.items() if iou4(b, v) > 0})
+for thr in (.5, .75):
+    for st in (0.0, .7):
+        res, fn = match(thr, st)
+        tp = sum(1 for _, g in res if g); fp = len(res) - tp
+        print(f'IoU {thr} 点数 {st}以上: ' + ' '.join(f'{n}{"TP:" + g if g else "FP"}' for n, g in res),
+              f'TP {tp} FP {fp} FN {len(fn)} {fn}  P {tp}/{tp + fp}={tp / (tp + fp):.2f} R {tp}/5={tp / 5:.2f}')
+    res, _ = match(thr)
+    print(f'  この例の AP（IoU {thr}）', round(ap101([1 if g else 0 for _, g in res], 5), 3))
