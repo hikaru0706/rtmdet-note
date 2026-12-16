@@ -168,3 +168,9 @@ td.mono { font-family: "IBM Plex Mono", ui-monospace, monospace; font-size: .86e
 .seg { flex-wrap: wrap; }
 .seg button { white-space: nowrap; }
 #lab-cv { touch-action: none; cursor: pointer; }
+/* コスト行列の実験 */
+table.cm input { width: 4.4em; font: inherit; font-family: var(--mono); font-size: 13px; text-align: right; background: transparent; color: inherit; border: 0; border-bottom: 1px dotted var(--rule); padding: 1px 2px; }
+table.cm td.pick { background: var(--shu-soft); box-shadow: inset 0 0 0 2px var(--shu); }
+table.cm td.pick input { color: var(--shu); font-weight: 700; }
+table.cm td.drop input { text-decoration: line-through; color: var(--muted); }
+table.cm td.who { font-size: 13px; color: var(--muted); }

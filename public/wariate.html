@@ -37,7 +37,7 @@
 <nav class="toc"><strong>目次</strong><ol>
   <li><a href="#what">何を決めるのか</a></li>
   <li><a href="#why">なぜ動的にするのか</a></li>
-  <li><a href="#cost">コスト行列（式 1）</a></li>
+  <li><a href="#cost">コスト行列とは（式 1）</a></li>
   <li><a href="#soft">ソフトラベルの分類コスト（式 2）</a></li>
   <li><a href="#logiou">−log IoU の回帰コスト（式 3）</a></li>
   <li><a href="#center">柔らかい中心（式 4）</a></li>
@@ -67,11 +67,96 @@
 </section>
 
 <section id="cost">
-  <h2><span class="no">03</span>コスト行列（式 1）</h2>
-  <p class="src">論文 式 (1)</p>
-  <p>候補の点 \(i\) と正解 \(j\) の組ごとに、次のコストを計算します。小さいほど「点 \(i\) は物体 \(j\) の担当に向いている」という意味です。</p>
+  <h2><span class="q">問</span>コスト行列とは何か（式 1）</h2>
+  <p class="src">論文 式 (1)、DETR（Carion ほか 2020）、SORT（Bewley ほか 2016）</p>
+  <p>コスト行列は、<b>「どれとどれを組にするか」を決めるための点数表</b>です。組にしたい 2 つの集まりの片方を行に、もう片方を列に並べ、マスごとに<b>その 2 つを組にしたときのまずさ</b>を数で入れます。数が小さいほど相性が良い組です。割り当ての仕事は、この表を見て、まずさの合計が小さくなるように組を選ぶことです。</p>
+  <p>RTMDet の割り当てでは、行が候補の点 \(i\)（正解の箱の中にある点。640×640 なら最大 8400 個）、列が正解の物体 \(j\) です。マスには、次の 3 つの和を入れます。</p>
   <div class="eq"><div class="eqrow">$$C_{ij} = \lambda_1\,C^{\mathrm{cls}}_{ij} + \lambda_2\,C^{\mathrm{reg}}_{ij} + \lambda_3\,C^{\mathrm{center}}_{ij},$$ $$\lambda_1 = 1,\ \lambda_2 = 3,\ \lambda_3 = 1$$</div></div>
-  <p>実装（mmdetection 3.3.0）でも、回帰コストの重み <code>iou_weight=3.0</code> だけが 3 で、ほかは 1 です。以下、3 つの項を一つずつ見ます。</p>
+  <ul class="kp">
+    <li>\(C^{\mathrm{cls}}\)：点 \(i\) の分類の点数が、箱の良さと合っていないほど大きい（<a href="#soft">式 2</a>）。</li>
+    <li>\(C^{\mathrm{reg}}\)：点 \(i\) の予測の箱が物体 \(j\) の正解の箱からずれているほど大きい（<a href="#logiou">式 3</a>）。</li>
+    <li>\(C^{\mathrm{center}}\)：点 \(i\) が物体 \(j\) の中心から遠いほど大きい（<a href="#center">式 4</a>）。</li>
+  </ul>
+  <p>実装（mmdetection 3.3.0）でも、回帰コストの重み <code>iou_weight=3.0</code> だけが 3 で、ほかは 1 です。表は学習の 1 回（1 枚の画像）ごとに、今のネットワークの予測から作り直します。予測が変われば表も変わるので、「動的」な割り当てになります。</p>
+
+  <h3>表から組を選ぶやり方</h3>
+  <p>同じ表でも、どう選ぶかで結果が変わります。下の表は説明のために作った数です（マスの数は書き換えられます）。</p>
+  <div class="lab" id="cm-box">
+    <div class="bar">
+      <span class="seg" role="group" aria-label="選び方">
+        <button data-cm="greedy" aria-pressed="false">小さい順</button>
+        <button data-cm="hungarian" aria-pressed="true">ハンガリアン法</button>
+        <button data-cm="dynk" aria-pressed="false">dynamic k</button>
+      </span>
+    </div>
+    <div class="tablewrap"><table class="cm" id="cm">
+      <thead><tr><th></th><th class="num">物体 A</th><th class="num">物体 B</th><th>この点は</th></tr></thead>
+      <tbody></tbody>
+    </table></div>
+    <p class="read" id="cm-read"></p>
+  </div>
+  <ul class="kp">
+    <li><b>小さい順に取る（greedy）</b>：表の中でいちばん小さいマスから順に、まだ使っていない行と列の組を取る。速いが、最初に取った組のせいで後に残った組がまずくなることがある（初期の表では合計 2.7）。</li>
+    <li><b>ハンガリアン法</b>：1 対 1（1 つの点は 1 つの物体だけ、1 つの物体は 1 つの点だけ）という条件の下で、合計が最小になる組み合わせを必ず見つける（1.4）。DETR はこれで予測と正解を対応づける。</li>
+    <li><b>dynamic k（RTMDet・SimOTA）</b>：1 対多。物体ごとに列を縦に見て、小さい方から \(k\) 個を正例にする（ここでは \(k_A = k_B = 2\)。実際の決め方は <a href="#k">07</a>）。1 つの点が 2 つの物体に選ばれたら、コストの小さい方だけに残す。</li>
+  </ul>
+  <p>どの物体にも選ばれなかった点（右の列が「背景」の行）は、その回の学習では<b>背景</b>として「どのクラスでもない」と教えられます。dynamic k の初期の表では、点 3 と点 5 がそうです。</p>
+
+  <h3>1 対 1 と 1 対多の違いが、推論の NMS につながる</h3>
+  <p>DETR は 1 つの物体を 1 つの予測だけに学ばせるので、推論で同じ物体に予測が重なりにくく、NMS（重なりを消す後処理）が要りません。RTMDet は 1 つの物体を何個もの点に学ばせる（1 対多）ので、学習は速く安定しますが、推論では同じ物体に近くの点がそろって反応します。そのため、<a href="/suiron#post">推論の後処理</a>で NMS をかけて 1 つに絞ります。RTMDet の論文は、動的な割り当ての研究は DETR のハンガリアン法による対応づけに触発されて始まった、と書いています。</p>
+
+  <h3>動画のトラッキングも同じ表を使う</h3>
+  <p>動画で物体を追う方式（検出してから対応づける tracking-by-detection）も、同じ形の表を使います。行は前のフレームまでに追っている物体、列は今のフレームの検出です。マスには \(1-\IoU\) や、カルマンフィルタで予測した位置と検出の位置との距離を入れます（SORT）。1 つの物体は 1 つの検出にしか対応しないので、1 対 1 のハンガリアン法で解くのが定番です。</p>
+  <p>ハンガリアン法は、そのフレームの表の中では最適な組を選びます。ただし、選んだ組はその場で確定します。物体が一瞬隠れたり検出が抜けたりする場面で判断を後に延ばしたいときは、合計の小さい組み合わせを何通りか残しておき、後のフレームを見てから決めます（多重仮説追跡、beam search）。表の作り方（マスに何を入れるか）と、表からの選び方（いつ・どう決めるか）は、別々に設計できる 2 つの部品です。</p>
+  <script>
+  (function () {
+    const C0 = [[0.2, 0.5], [0.9, 4.0], [1.5, 3.0], [6.0, 2.5], [9.0, 8.0]], K = [2, 2], OBJ = ['A', 'B'];
+    const tb = document.querySelector('#cm tbody'), read = document.getElementById('cm-read');
+    let mode = 'hungarian';
+    tb.innerHTML = C0.map((r, i) => `<tr><td>点 ${i + 1}</td>` + r.map((v, j) => `<td class="num"><input type="number" step="0.1" min="0" value="${v.toFixed(1)}" data-i="${i}" data-j="${j}" aria-label="点 ${i + 1} と物体 ${OBJ[j]} のコスト"></td>`).join('') + '<td class="who"></td></tr>').join('');
+    const val = () => C0.map((r, i) => r.map((_, j) => { const x = parseFloat(tb.querySelector(`input[data-i="${i}"][data-j="${j}"]`).value); return isFinite(x) ? x : 0; }));
+    function greedy(C) {
+      const cells = []; C.forEach((r, i) => r.forEach((v, j) => cells.push([v, i, j]))); cells.sort((a, b) => a[0] - b[0]);
+      const ur = new Set(), uc = new Set(), pick = [];
+      for (const [v, i, j] of cells) { if (ur.has(i) || uc.has(j)) continue; ur.add(i); uc.add(j); pick.push([i, j]); if (uc.size === C[0].length) break; }
+      return { pick, drop: [] };
+    }
+    function hungarian(C) { // 列（物体）は 2〜3 個なので、点の並びを全部試す
+      const n = C.length, m = C[0].length; let best = null, bc = Infinity;
+      (function rec(j, used, acc, cost) {
+        if (j === m) { if (cost < bc) { bc = cost; best = acc.slice(); } return; }
+        for (let i = 0; i < n; i++) if (!used.has(i)) { used.add(i); acc.push([i, j]); rec(j + 1, used, acc, cost + C[i][j]); acc.pop(); used.delete(i); }
+      })(0, new Set(), [], 0);
+      return { pick: best, drop: [] };
+    }
+    function dynk(C) {
+      const chosen = new Map(), drop = [];
+      C[0].forEach((_, j) => C.map((r, i) => [r[j], i]).sort((a, b) => a[0] - b[0]).slice(0, K[j]).forEach(([v, i]) => { (chosen.get(i) || chosen.set(i, []).get(i)).push(j); }));
+      const pick = [];
+      chosen.forEach((js, i) => { const keep = js.reduce((a, b) => (C[i][b] < C[i][a] ? b : a)); pick.push([i, keep]); js.filter((j) => j !== keep).forEach((j) => drop.push([i, j])); });
+      return { pick, drop };
+    }
+    function draw() {
+      const C = val(), r = { greedy, hungarian, dynk }[mode](C);
+      tb.querySelectorAll('td').forEach((td) => td.classList.remove('pick', 'drop'));
+      const cell = (i, j) => tb.rows[i].cells[j + 1];
+      r.pick.forEach(([i, j]) => cell(i, j).classList.add('pick'));
+      r.drop.forEach(([i, j]) => cell(i, j).classList.add('drop'));
+      [...tb.rows].forEach((row, i) => {
+        const js = r.pick.filter(([a]) => a === i).map(([, j]) => OBJ[j]);
+        row.cells[3].textContent = js.length ? `物体 ${js.join('・')} の正例` : '背景';
+      });
+      const total = r.pick.reduce((s, [i, j]) => s + C[i][j], 0);
+      const per = OBJ.map((o, j) => `物体 ${o}：${r.pick.filter(([, b]) => b === j).map(([i]) => '点 ' + (i + 1)).join('・') || 'なし'}`).join('　');
+      read.innerHTML = `${per}　／　` + (mode === 'dynk' ? `選んだマス <b>${r.pick.length}</b> 個（1 対多なので、1 対 1 の合計とは比べない）` : `選んだマスの合計 <b>${total.toFixed(1)}</b>`) + (r.drop.length ? `　／　取り消し線は、2 つの物体に選ばれてコストの大きい方を外したマス` : '');
+    }
+    document.querySelectorAll('[data-cm]').forEach((b) => b.addEventListener('click', () => {
+      mode = b.dataset.cm; document.querySelectorAll('[data-cm]').forEach((x) => x.setAttribute('aria-pressed', x === b)); draw();
+    }));
+    tb.addEventListener('input', draw);
+    draw();
+  })();
+  </script>
 </section>
 
 <section id="soft">

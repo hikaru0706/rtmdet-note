@@ -137,6 +137,7 @@
     <li><a href="/kouzou#large">なぜ 3×3 ではなく、5×5 の depthwise 畳み込みなのか</a><span>受容野は広がるのに、パラメータは 5×5 の普通の畳み込みの約 1/20。7×7 は遅くなる。</span></li>
     <li><a href="/kouzou#width">なぜブロックを減らして、幅を増やすのか</a><span>GPU は層を順にしか進めない。深さは時間に効き、幅は並列で吸収できる。</span></li>
     <li><a href="/kouzou#head">なぜ重みは共有して、BN だけ段ごとに分けるのか</a><span>段ごとに特徴の平均と分散が違う。BN は推論では畳み込みに畳み込めるので、分けても速さは同じ。</span></li>
+    <li><a href="/wariate#cost">コスト行列とは何か</a><span>点と物体の組ごとの「まずさ」を並べた表。どう選ぶか（ハンガリアン法・dynamic k）は別の話。</span></li>
     <li><a href="/wariate#why">なぜラベルの割り当てを「動的」にするのか</a><span>どの点が物体を担当するかを、今の予測の良さで決める。</span></li>
     <li><a href="/wariate#soft">なぜ分類のコストにソフトラベル（IoU）を使うのか</a><span>点数は高いが箱が悪い予測を、正例に選ばないため。</span></li>
     <li><a href="/wariate#logiou">なぜ割り当てでは GIoU ではなく \(-\log\IoU\) なのか</a><span>悪い組み合わせほどコストを大きく引き離す。</span></li>
